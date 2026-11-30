@@ -7,7 +7,7 @@
  * Use it while developing the Windows TegraGpu driver or the hand-off logic: no BL33
  * rebuild is needed, and it shows exactly what the Windows driver's tg_gpu_power_up()
  * will see (it needs RESET_X bit 24 and CLAMP bit 0 both set, otherwise it returns BUSY).
- * The SoC (Erista T210 / Lite and OLED T210B01) is detected from HIDREV.
+ * HIDREV and ODM4 select the retail board. Iowa supports inventory only.
  * It never powers the GPU. Not run on hardware yet.
  */
 #include <Uefi.h>

@@ -883,8 +883,10 @@
   }
 !endif
 !ifdef SWITCH_BOARD_MARIKO
-  # The Iowa shell inventory is read-only; normal boot does not acquire its GPU.
-  NintendoSwitchPkg/Drivers/GpuHandoffApp/GpuHandoffApp.inf
+  !ifdef SWITCH_HEKATE
+    # The Hekate build supplies the Iowa board selector to the shell app.
+    NintendoSwitchPkg/Drivers/GpuHandoffApp/GpuHandoffApp.inf
+  !endif
 !endif
 !ifdef SWITCH_ERISTA_GPU
   # GM20B hand-off check/restore tool for the UEFI Shell (not in the FDF; copy GpuHandoff.efi to the SD card).

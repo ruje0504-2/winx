@@ -16,4 +16,16 @@ for profile in ICOSA IOWA HOAG AULA GENERIC QEMU; do
     cc -std=c11 -Wall -Wextra -Werror -fshort-wchar -I"$EDK2_ROOT/MdePkg/Include" \
        -I"$EDK2_ROOT/MdePkg/Include/AArch64" "$@" test.c -o "$tmp/test"
     "$tmp/test"
+    case "$profile" in
+        ICOSA) set -- "$@" -DSWITCH_ERISTA_GPU ;;
+        IOWA)  ;;
+        HOAG)  set -- "$@" -DSWITCH_LITE_GPU ;;
+        AULA)  set -- "$@" -DSWITCH_OLED_GPU ;;
+        *)     continue ;;
+    esac
+    cc -std=c11 -Wall -Wextra -Werror -fshort-wchar -I"$EDK2_ROOT/MdePkg/Include" \
+       -I"$EDK2_ROOT/MdePkg/Include/AArch64" "$@" test_handoff.c \
+       ../../../Library/PlatformBootManagerLib/GpuHandoff.c \
+       ../../../Drivers/GpuHandoffApp/GpuHandoffApp.c -o "$tmp/handoff"
+    "$tmp/handoff"
 done
