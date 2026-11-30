@@ -361,7 +361,7 @@ static NTSTATUS SwBatConfigureSink(PSWBAT_DEVICE Dev)
         }
         SwBatSleepMs(500);
     }
-    if (Contract && Dev->PdBoard == SwBatLite &&
+    if (Contract && SwBatUsesMarikoPd(Dev->PdBoard) &&
         NT_SUCCESS(SwBatReadRegs(Dev->Pd, BM_CURRENT_RDO, Rdo, sizeof(Rdo))) && Rdo[0] == 4) {
         ULONG Requested = SwBatLe32(&Rdo[1]);
         if (((Requested >> 28) & 7) != 0)
@@ -455,7 +455,7 @@ static VOID SwBatUsbcPoll(PSWBAT_DEVICE Dev)
     Inserted = (S1 & BM_INSERT) != 0;
     HostSeen = (S1 & (BM_INSERT | BM_SRC_MODE)) == (BM_INSERT | BM_SRC_MODE) && (S2 & BM_OTG_INSERT) != 0;
     SinkSeen = (S1 & (BM_INSERT | BM_VSAFE)) == (BM_INSERT | BM_VSAFE) && (S1 & BM_SRC_MODE) == 0 &&
-               (Dev->PdBoard == SwBatLite || ((S1 >> BM_DR_SHIFT) & 3) != BM_DR_DFP);
+               (SwBatUsesMarikoPd(Dev->PdBoard) || ((S1 >> BM_DR_SHIFT) & 3) != BM_DR_DFP);
     PartnerPower = ((Sys >> 6) & 3) == 1 || ((Sys >> 6) & 3) == 2;     /* BQ sees input power */
 
     switch (Dev->Usbc) {
@@ -499,7 +499,7 @@ static VOID SwBatUsbcPoll(PSWBAT_DEVICE Dev)
             }
             Dev->Usbc = UsbcIdle;
             Dev->HostStreak = Dev->SinkStreak = Dev->GoneStreak = Dev->StuckPolls = 0;
-        } else if (Dev->PdBoard == SwBatLite && Dev->Usbc == UsbcSink && Inserted && HostSeen) {
+        } else if (SwBatUsesMarikoPd(Dev->PdBoard) && Dev->Usbc == UsbcSink && Inserted && HostSeen) {
             Dev->Usbc = UsbcIdle; /* Debounce the new source role before driving VBUS. */
             Dev->HostStreak = Dev->SinkStreak = 0;
         } else if (Dev->Usbc == UsbcHost && Inserted) {
@@ -549,7 +549,7 @@ static NTSTATUS SwBatConfigurePd(WDFDEVICE Device, PSWBAT_DEVICE Dev)
     Status = WdfRegistryQueryULong(Key, &Name, &Dev->PdBoard);
     WdfRegistryClose(Key);
     if (!NT_SUCCESS(Status) || Dev->PdBoard == SwBatErista) return Status;
-    if (Dev->PdBoard != SwBatLite) return STATUS_DEVICE_CONFIGURATION_ERROR;
+    if (!SwBatUsesMarikoPd(Dev->PdBoard)) return STATUS_DEVICE_CONFIGURATION_ERROR;
     USHORT Type = 0, Rev = 0;
     Status = SwBatRead16(Dev->Pd, BM_FW_TYPE, &Type);
     if (NT_SUCCESS(Status)) Status = SwBatRead16(Dev->Pd, BM_FW_REV, &Rev);
@@ -781,12 +781,42 @@ VOID SwBatEvtTimer(WDFTIMER Timer)
 
 /* ------------------------------------------------------------------- PnP */
 
+#ifdef SWITCH_B01_BATTERY
+static NTSTATUS SwBatSelectB01Board(WDFDEVICE Device, PSWBAT_DEVICE Dev)
+{
+    WDFKEY Key;
+    DECLARE_CONST_UNICODE_STRING(Name, L"PdBoard");
+    ULONG Id[2];
+    const ULONGLONG Physical[2] = {0x70000804ULL, 0x7000f9d8ULL};
+    NTSTATUS Status = WdfDeviceOpenRegistryKey(Device, PLUGPLAY_REGKEY_DRIVER,
+        KEY_QUERY_VALUE, WDF_NO_OBJECT_ATTRIBUTES, &Key);
+    if (!NT_SUCCESS(Status)) return Status;
+    Status = WdfRegistryQueryULong(Key, &Name, &Dev->PdBoard);
+    WdfRegistryClose(Key);
+    if (!NT_SUCCESS(Status)) return Status;
+    for (ULONG i=0;i<2;++i) {
+        PHYSICAL_ADDRESS Address; Address.QuadPart=Physical[i];
+        PULONG Map=MmMapIoSpace(Address,sizeof(ULONG),MmNonCached);
+        if (!Map) return STATUS_INSUFFICIENT_RESOURCES;
+        Id[i]=READ_REGISTER_ULONG(Map);
+        MmUnmapIoSpace(Map,sizeof(ULONG));
+    }
+    if (!SwBatBoardMatches(Dev->PdBoard,Id[0],Id[1])) return STATUS_DEVICE_CONFIGURATION_ERROR;
+    SwBatTrace(L"BatteryBoard", Dev->PdBoard);
+    return STATUS_SUCCESS;
+}
+#endif
+
 NTSTATUS SwBatEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIST Translated)
 {
     PSWBAT_DEVICE Dev = SwBatGetDevice(Device);
     ULONG Count = WdfCmResourceListGetCount(Translated), Index;
     UNREFERENCED_PARAMETER(Raw);
 
+#ifdef SWITCH_B01_BATTERY
+    NTSTATUS BoardStatus=SwBatSelectB01Board(Device,Dev);
+    if (!NT_SUCCESS(BoardStatus)) return BoardStatus;
+#endif
     Dev->Connections = 0;
     for (Index = 0; Index < Count; ++Index) {
         PCM_PARTIAL_RESOURCE_DESCRIPTOR Desc = WdfCmResourceListGetDescriptor(Translated, Index);
@@ -810,7 +840,13 @@ NTSTATUS SwBatEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIS
     SwBatTrace(L"GaugeIdLow", Dev->GaugeId.LowPart);
     SwBatTrace(L"GaugeIdHigh", (ULONG)Dev->GaugeId.HighPart);
     SwBatTrace(L"ChargerIdLow", Dev->ChargerId.LowPart);
+#ifdef SWITCH_B01_BATTERY
+    /* This profile owns gauge/charger only. PD needs a separately reviewed
+     * XUSB/VBUS/VCONN handoff, not just a third connection in an old DSDT. */
+    return (Dev->Connections == 2) ? STATUS_SUCCESS : STATUS_DEVICE_CONFIGURATION_ERROR;
+#else
     return (Dev->Connections >= 2) ? STATUS_SUCCESS : STATUS_DEVICE_CONFIGURATION_ERROR;
+#endif
 }
 
 NTSTATUS SwBatEvtSelfManagedIoInit(WDFDEVICE Device)
@@ -943,8 +979,8 @@ NTSTATUS SwBatEvtSelfManagedIoSuspend(WDFDEVICE Device)
     if (Dev->UsbcTimer != NULL) {
         WdfTimerStop(Dev->UsbcTimer, TRUE);
     }
-    /* Switch the Lite back to charge mode while the I2C bus is still in D0. */
-    if (Dev->PdConfigured && Dev->PdBoard == SwBatLite && Dev->Usbc == UsbcHost) {
+    /* Switch a configured Mariko PD path back to charge mode while I2C is in D0. */
+    if (Dev->PdConfigured && SwBatUsesMarikoPd(Dev->PdBoard) && Dev->Usbc == UsbcHost) {
         WdfWaitLockAcquire(Dev->Lock, NULL);
         NTSTATUS Status = SwBatSetBqMode(Dev, BQ_MODE_CHARGE);
         SwBatTrace(L"UsbcSuspendVbusStatus", (ULONG)Status);

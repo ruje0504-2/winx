@@ -36,3 +36,21 @@
             })
             Method (_STA, 0, NotSerialized) { Return (\_SB.GPU0._STA ()) }
         }
+
+        // Independent battery class driver, not part of the fan/GPU endpoint.
+        // No PD/OTG resource is published until the XUSB/source path is selected.
+        Device (BAT0)
+        {
+#ifdef SWITCH_BOARD_IOWA
+            Name (_HID, "SWOA0315")
+#else
+            Name (_HID, "SWOA0316")
+#endif
+            Name (_UID, Zero)
+            Name (_DEP, Package () { \_SB.I2C1 })
+            Name (_CRS, ResourceTemplate () {
+                I2cSerialBusV2 (0x36, ControllerInitiated, 100000, AddressingMode7Bit, "\\_SB.I2C1", 0, ResourceConsumer, , Exclusive, )
+                I2cSerialBusV2 (0x6B, ControllerInitiated, 100000, AddressingMode7Bit, "\\_SB.I2C1", 0, ResourceConsumer, , Exclusive, )
+            })
+            Method (_STA, 0, NotSerialized) { Return (\_SB.GPU0._STA ()) }
+        }
