@@ -41,6 +41,9 @@
 #include <gpio.h>
 #endif
 #include "usb_pd.h"
+#include "bm92_dock.h"
+#include "dock_ioctl.h"
+#define SWITCH_DOCK_PROTOCOL 1
 #include "gauge_telemetry.h"
 #include "board_charge.h"
 #define SWITCH_BOARD_CHARGING 1
@@ -133,6 +136,11 @@ typedef struct _SWBAT_DEVICE {
     SWBAT_TELEMETRY_STATUS Telemetry;
     ULONGLONG TelemetryTime;
     SWBAT_BOARD_CHARGE_STATE BoardCharge;
+    SWDOCK_STATE Dock;
+    ULONGLONG DockTime,DockCurrentDue;
+    NTSTATUS DockStatus,DockLastError;
+    BOOLEAN DockFault,DockConnected;
+    USHORT DockAlerts;
 #ifdef SWITCH_B01_BATTERY
     WDFIOTARGET VbusSupply, VconnSupply;
     LARGE_INTEGER VbusId, VconnId;
@@ -261,16 +269,16 @@ static NTSTATUS SwBatRead16(WDFIOTARGET Target, UCHAR Register, PUSHORT Value)
     return Status;
 }
 
-/* Write Register followed by Length (<= 2) data bytes. */
+/* BM92 block transfers include a length byte plus <=28 payload bytes. */
 static NTSTATUS SwBatWriteRegs(WDFIOTARGET Target, UCHAR Register, const UCHAR *Data, ULONG Length)
 {
-    UCHAR Buffer[3];
+    UCHAR Buffer[30];
     WDF_MEMORY_DESCRIPTOR Memory;
     WDF_REQUEST_SEND_OPTIONS Options;
     ULONG_PTR Bytes = 0;
     NTSTATUS Status;
 
-    if (Target == NULL || Length > 2) {
+    if (Target == NULL || Data == NULL || Length == 0 || Length > 29) {
         return STATUS_INVALID_PARAMETER;
     }
     Buffer[0] = Register;
@@ -459,7 +467,7 @@ static NTSTATUS SwBatConfigureSink(PSWBAT_DEVICE Dev)
     SwBatTrace(L"UsbcContractMa", Ma);
 
     /* Data role: be DFP (USB host). Swap only when the source offers DRD, like L4T. */
-    if (NT_SUCCESS(SwBatRead16(Dev->Pd, BM_STATUS1, &Status1)) &&
+    if (!SwDockBoardLanes(Dev->PdBoard) && NT_SUCCESS(SwBatRead16(Dev->Pd, BM_STATUS1, &Status1)) &&
         ((Status1 >> BM_DR_SHIFT) & 3) == BM_DR_UFP && (Pdo1 & BM_PDO_DRD) != 0) {
         UCHAR Cmd[2] = { (UCHAR)(BM_DR_SWAP_CMD & 0xFF), (UCHAR)(BM_DR_SWAP_CMD >> 8) };
         if (NT_SUCCESS(SwBatWriteRegs(Dev->Pd, BM_COMMAND, Cmd, 2))) {
@@ -662,6 +670,8 @@ static NTSTATUS SwBatConfigurePd(WDFDEVICE Device, PSWBAT_DEVICE Dev)
     return Status;
 }
 
+#include "dock_io.h"
+
 #ifdef SWITCH_B01_BATTERY
 #include "b01_usb.h"
 #endif
@@ -694,6 +704,9 @@ VOID SwBatEvtUsbcTimer(WDFTIMER Timer)
     WdfWaitLockAcquire(Dev->Lock, NULL);
     if (!Dev->Stopping) {
         SwBatUsbcPoll(Dev);
+#ifdef SWITCH_DOCK_PROTOCOL
+        SwBatDockPoll(Dev);
+#endif
         WdfTimerStart(Timer, WDF_REL_TIMEOUT_IN_MS(USBC_POLL_MS));
     }
     WdfWaitLockRelease(Dev->Lock);
@@ -1109,6 +1122,13 @@ NTSTATUS SwBatEvtSelfManagedIoRestart(WDFDEVICE Device)
     /* Keep gauge reporting available if the optional charger is inaccessible;
      * ChargePolicyStatus records the failure instead of claiming it applied.
      */
+#ifdef SWITCH_DOCK_PROTOCOL
+    if(Dev->Dock.owned) {
+        NTSTATUS DockStatus=SwBatDockStop(Dev);
+        if(!NT_SUCCESS(DockStatus)){WdfWaitLockRelease(Dev->Lock);return DockStatus;}
+    }
+    Dev->DockFault=FALSE;
+#endif
     (VOID)SwBatConfigureChargePolicy(Dev);
     Dev->BoardCharge.SampleTime=0;
     (VOID)SwBatUpdateBoardCharge(Dev);
@@ -1155,6 +1175,12 @@ NTSTATUS SwBatEvtSelfManagedIoSuspend(WDFDEVICE Device)
 #ifdef SWITCH_B01_BATTERY
     if (Dev->PdIrqWork) WdfWorkItemFlush(Dev->PdIrqWork);
 #endif
+#ifdef SWITCH_DOCK_PROTOCOL
+    WdfWaitLockAcquire(Dev->Lock,NULL);
+    NTSTATUS DockStatus=SwBatDockStop(Dev);
+    WdfWaitLockRelease(Dev->Lock);
+    if(!NT_SUCCESS(DockStatus))return DockStatus;
+#endif
     /* Switch a configured Mariko PD path back to charge mode while I2C is in D0. */
     if (Dev->PdConfigured && SwBatUsesMarikoPd(Dev->PdBoard) && Dev->Usbc == UsbcHost) {
         WdfWaitLockAcquire(Dev->Lock, NULL);
@@ -1200,6 +1226,9 @@ static NTSTATUS SwBatReleaseHardware(WDFDEVICE Device,WDFCMRESLIST Resources)
     UNREFERENCED_PARAMETER(Resources);
     WdfWaitLockAcquire(Dev->Lock,NULL);
     Dev->Stopping=TRUE;
+#ifdef SWITCH_DOCK_PROTOCOL
+    if(Dev->Dock.owned){WdfWaitLockRelease(Dev->Lock);return STATUS_DEVICE_HARDWARE_ERROR;}
+#endif
     WDFIOTARGET *Targets[]={&Dev->Gauge,&Dev->Charger,&Dev->Pd};
     for(ULONG I=0;I<RTL_NUMBER_OF(Targets);++I)if(*Targets[I]){
         WdfIoTargetClose(*Targets[I]);WdfObjectDelete(*Targets[I]);*Targets[I]=NULL;
@@ -1217,6 +1246,16 @@ VOID SwBatEvtIoDeviceControl(WDFQUEUE Queue, WDFREQUEST Request, size_t OutputBu
     NTSTATUS Status;
 
     switch (IoControlCode) {
+    case IOCTL_SWBAT_GET_DOCK_STATUS: {
+        SWBAT_DOCK_STATUS *Out=NULL;
+        Status=WdfRequestRetrieveOutputBuffer(Request,sizeof(*Out),(PVOID *)&Out,NULL);
+        if(!NT_SUCCESS(Status))break;
+        WdfWaitLockAcquire(Dev->Lock,NULL);
+        SwBatDockSnapshot(Dev,Out);
+        WdfWaitLockRelease(Dev->Lock);
+        Bytes=sizeof(*Out);
+        break;
+    }
     case IOCTL_SWBAT_GET_TELEMETRY: {
         SWBAT_TELEMETRY_STATUS *Out=NULL;
         Status=WdfRequestRetrieveOutputBuffer(Request,sizeof(*Out),(PVOID *)&Out,NULL);
@@ -1386,7 +1425,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
         RtlCopyMemory(&SwBatParamsPath[RegistryPath->Length / sizeof(WCHAR)], L"\\Parameters", sizeof(L"\\Parameters"));
         (VOID)RtlCreateRegistryKey(RTL_REGISTRY_ABSOLUTE, SwBatParamsPath);
     }
-    SwBatTrace(L"DriverVersion", 15);
+    SwBatTrace(L"DriverVersion", 17);
 
     WDF_DRIVER_CONFIG_INIT(&Config, SwBatEvtDeviceAdd);
     return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &Config, WDF_NO_HANDLE);

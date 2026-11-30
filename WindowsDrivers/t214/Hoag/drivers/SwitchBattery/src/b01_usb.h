@@ -40,6 +40,10 @@ static NTSTATUS SwBatPdRestoreBits(WDFIOTARGET Pd, UCHAR Reg, USHORT Mask, USHOR
 static NTSTATUS SwBatB01StopPd(PSWBAT_DEVICE Dev)
 {
     NTSTATUS Status = STATUS_SUCCESS;
+#ifdef SWITCH_DOCK_PROTOCOL
+    Status=SwBatDockStop(Dev);
+    if(!NT_SUCCESS(Status))return Status;
+#endif
     if (Dev->PdSupplyOwned) {
         Status = SwBatSetBqMode(Dev, Dev->ChargeInhibited ? 0 : BQ_MODE_CHARGE);
         if (NT_SUCCESS(Status)) Status = SwBatGpioWrite(Dev->VconnSupply, 0);
@@ -112,6 +116,9 @@ static BOOLEAN SwBatB01PdIsr(WDFINTERRUPT Interrupt, ULONG Message)
         return TRUE;
     }
     InterlockedOr(&Dev->PdAlerts, Alert);
+#ifdef SWITCH_DOCK_PROTOCOL
+    if(Alert)WdfWorkItemEnqueue(Dev->PdIrqWork);
+#endif
     return TRUE;
 }
 
@@ -119,7 +126,15 @@ static VOID SwBatB01IrqRecover(WDFWORKITEM Work)
 {
     WDFDEVICE Device=(WDFDEVICE)WdfWorkItemGetParentObject(Work);
     PSWBAT_DEVICE Dev=SwBatGetDevice(Device);
-    if (!Dev->PdD0 || Dev->Stopping || !Dev->PdIrqFault) return;
+    if (!Dev->PdD0 || Dev->Stopping) return;
+    if(!Dev->PdIrqFault) {
+#ifdef SWITCH_DOCK_PROTOCOL
+        WdfWaitLockAcquire(Dev->Lock,NULL);
+        if(!Dev->Stopping)SwBatDockPoll(Dev);
+        WdfWaitLockRelease(Dev->Lock);
+#endif
+        return;
+    }
     // A failed SPB acknowledgement can leave the level asserted. Ask PnP to
     // disconnect/restart the device, which runs the normal D0/owner cleanup.
     // WdfInterruptDisable alone only calls a device mask callback; it does
@@ -211,7 +226,11 @@ static NTSTATUS SwBatB01Release(WDFDEVICE Device, WDFCMRESLIST Resources)
     // Interrupts are disconnected and SelfManagedIo is drained before this.
     if (Dev->PdIrqWork) WdfWorkItemFlush(Dev->PdIrqWork);
     if (Dev->PdInterrupt) { WdfObjectDelete(Dev->PdInterrupt); Dev->PdInterrupt=NULL; }
-    if (Dev->PdSupplyOwned || Dev->PdSaved) {
+    if (Dev->PdSupplyOwned || Dev->PdSaved
+#ifdef SWITCH_DOCK_PROTOCOL
+        || Dev->Dock.owned
+#endif
+    ) {
         SwBatTrace(L"UsbcReleaseOwnershipFault",1);
         return STATUS_DEVICE_HARDWARE_ERROR;
     }

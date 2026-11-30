@@ -23,10 +23,28 @@ The accepted run observed 112 samples: 111 successful, one `ERROR_FILE_NOT_FOUND
 
 ## Four-board candidate charging owner
 
-The current candidate shares this source with the Icosa wrapper and the Iowa/Aula provider. `PdBoard` is checked against HIDREV and ODM4 once per assigned-resource epoch; a PD start does not reread the registry and change the board underneath its resources. Driver package 1.0.0.16 (Icosa/Hoag) and 1.0.0.2 (Iowa/Aula) retain the Battery15 class, charge-limit and telemetry IOCTL layouts.
+The current candidate shares this source with the Icosa wrapper and the Iowa/Aula provider. `PdBoard` is checked against HIDREV and ODM4 once per assigned-resource epoch; a PD start does not reread the registry and change the board underneath its resources. Driver package 1.0.0.17 (Icosa/Hoag) and 1.0.0.3 (Iowa/Aula) retain the Battery15 class, charge-limit and telemetry IOCTL layouts.
 
 `test-board-charge.py` compiles the production mode writer, board planner, register owner and charge-limit implementation together. It checks the four boards, signed Q8 temperature, both runtime JEITA percentages, inherited and externally lowered ICHG/VREG ceilings, cold/hot transitions composed with the 55/85% hysteresis, unknown calibration/POR/FORCE_20%, OTG ownership and partially completed I2C writes. The source owns only the documented BQ charging fields; it never resets the gauge, asserts REG00 HIZ or changes the input power policy to implement a charge hold. Hardware termination/recharge remains active, with source-matched 128mA precharge/termination and the existing eight-hour timer. Source firmware/board temperature thresholds are in `board_charge.h`.
 
 The 2-second sampler is driven by the existing battery poll and guarded queries. Dx stops sampling and inhibits battery charging while retaining the external input path; restart obtains a fresh sample and reopens resource-hub targets closed by a resource rebalance. GPIO-backed B01 USB ownership is separate and is not replaced by a charging failure.
 
 Battery version/aging cannot be inferred just from the board. The candidate preserves lower boot and external limits, records raw MAX17050 Age/Cycles, and does not interpret Atmosphere's still-named UnknownParameterX table as a decoded cycle curve. In that pinned reference, Aula's 3.072A low-SOC acceleration is a SleepCharge/ShutdownChargeMain rule; it is not applied in Windows S0. Calibration/model reset, a new OEM age curve, sleeping charge modes, physical temperature correlation, full charge cycles and all four boards' hardware acceptance are not claimed by these host tests.
+
+## Dock protocol and shared SPB owner
+
+`test-dock.c` runs the production BM92 protocol against explicit peer packets:
+source/sink contracts, PS_RDY and DR_SWAP, generic and Nintendo discovery,
+2/4-lane selection and fallback, Hub BUSY retries, old-Hub reporting, malformed
+PDO/VDM lengths, inherited ownership, unplug and acknowledged stop. Successful
+steps are replayed with every register operation failing before/after its
+possible side effect (2,750 controls in the current fixture). There is no full
+PD reset or guessed current/voltage on a failure.
+
+`test-dock-io.py` compiles the production Windows integration with explicit
+WDF/SPB/clock substitutes. It checks IRQ-lock coverage of alert/status/command
+steps, retention of read-to-clear alerts across a later read failure, cached
+48-byte status without new I2C requests, stale/Dx invalidation, bounded stop,
+and retry with unresolved ownership retained. The real WDK ARM64 build checks
+the callback and kernel types. These models do not execute Windows PnP or prove
+physical electrical/DP/USB behavior.

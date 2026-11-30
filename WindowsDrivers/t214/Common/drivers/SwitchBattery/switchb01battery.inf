@@ -5,7 +5,7 @@ Class=Battery
 ClassGuid={72631e54-78a4-11d0-bcf7-00aa00b7b32a}
 Provider=%Mfg%
 CatalogFile=switchb01battery.cat
-DriverVer=11/30/2026,1.0.0.2
+DriverVer=11/30/2026,1.0.0.3
 PnpLockdown=1
 [DestinationDirs]
 DefaultDestDir=12
