@@ -8,6 +8,9 @@
 #include <spb.h>
 #include "t214/performance.h"
 #include "backlight.h"
+#ifdef SWITCH_B01_GPU
+#include "../../../../../Common/SwitchFan/thermal.h"
+#endif
 
 #define PWM_CSR_0        0x00
 #define IOCTL_SWBL_GET   CTL_CODE(FILE_DEVICE_UNKNOWN, 0x810, METHOD_BUFFERED, FILE_READ_ACCESS)    /* 0x00226040 */
@@ -31,7 +34,11 @@ typedef struct _SWBL_STATUS {
 #define TMP451_LOCAL     0x00
 #define TMP451_REMOTE    0x01
 #define POLL_MS          2000
+#ifdef SWITCH_B01_GPU
+#define FAILSAFE_DUTY    236u
+#else
 #define FAILSAFE_DUTY    153u
+#endif
 
 typedef struct _SWFAN_DEVICE {
     volatile UCHAR *Pwm;
@@ -58,6 +65,9 @@ typedef struct _SWFAN_DEVICE {
     volatile BOOLEAN Stopping;
     ULONG Duty;
     ULONG Failures;
+#ifdef SWITCH_B01_GPU
+    SW_THERMAL_POLICY Thermal;
+#endif
     ULONG LastTemp;
     BOOLEAN TempValid;
     LONG Runs;
@@ -249,6 +259,10 @@ VOID SwFanEvtTimer(WDFTIMER Timer)
             SwCpuTemperature(Dev, 0, FALSE);
         }
     }
+#ifdef SWITCH_B01_GPU
+    SwThermalPoll(&Dev->Thermal, Status, Remote);
+    SwFanTrace(L"ThermalShutdownRequested", Dev->Thermal.Requested);
+#endif
     SwFanTrace(L"Duty", Dev->Duty);
     SwFanTrace(L"SensorFailures", Dev->Failures);
     if (Dev->Car != NULL) SwFanTrace(L"CpuActualKhz", SwCpuKhz(Dev));
@@ -607,6 +621,7 @@ NTSTATUS SwFanEvtRestart(WDFDEVICE Device)
         Status=SwFanOpenTarget(Device,Id,&Dev->Pmic);
         if(!NT_SUCCESS(Status))return Status;
     }
+    Dev->Thermal = (SW_THERMAL_POLICY){0};
 #else
     if (Dev->IsLite) SwCpuPrepare(Device);
 #endif

@@ -44,7 +44,7 @@ static ULONG writes, delays;
 static int fail_reg=-1, fail_address=-1;
 static bool fail_read, fail_write;
 static int sensor;
-typedef struct {void *GpuPmic,*SystemPmic,*Sensor;} DEVICE, *PSWFAN_DEVICE;
+typedef struct {void *GpuPmic,*SystemPmic,*Sensor;BOOLEAN Stopping;} DEVICE, *PSWFAN_DEVICE;
 static PSWFAN_DEVICE g_EristaDevice;
 typedef struct {ULONG address,reg,write,value;} BRIDGE_REQUEST;
 static volatile ULONG *MmMapIoSpace(PHYSICAL_ADDRESS a,ULONG size,int cache) {
@@ -78,7 +78,7 @@ static NTSTATUS SwFanReadReg(void *target,UCHAR r,UCHAR *v) {
 static void SwFanTrace(const void *n,ULONG v) {(void)n;(void)v;}
 '''
 tests = r'''
-static DEVICE dev={(void*)1,(void*)2,(void*)3};
+static DEVICE dev={(void*)1,(void*)2,(void*)3,FALSE};
 static NTSTATUS req(ULONG a,ULONG r,ULONG w,ULONG v) {
     BRIDGE_REQUEST op={a,r,w,v};return EristaRequest(&dev,&op);
 }
@@ -98,6 +98,8 @@ static void restored(void) {
     assert(system_pmic[0x3c]==0x04 && (system_pmic[0x40]&0x40));
 }
 int main(void) {
+    BRIDGE_REQUEST stopped={0};dev.Stopping=TRUE;
+    assert(EristaRequest(&dev,&stopped)==STATUS_DEVICE_NOT_READY);dev.Stopping=FALSE;
     snapshot();
     BRIDGE_REQUEST q={RAIL_QUERY_MAGIC,BRIDGE_QUERY_ADDRESS,0,0};
     assert(EristaRequest(&dev,&q)==0 && q.value==0x1c && q.address==(RAIL_ACK|RAIL_ISOLATED) && !writes);

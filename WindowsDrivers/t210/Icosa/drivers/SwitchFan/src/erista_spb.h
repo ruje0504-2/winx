@@ -48,7 +48,7 @@ static NTSTATUS EristaRequest(PSWFAN_DEVICE dev, BRIDGE_REQUEST *r)
 {
     ULONG hidrev, odm4;
     UCHAR temp;
-    if (!dev->GpuPmic || !dev->SystemPmic) return STATUS_DEVICE_NOT_READY;
+    if (dev->Stopping || !dev->GpuPmic || !dev->SystemPmic) return STATUS_DEVICE_NOT_READY;
     g_EristaDevice = dev;
     if (!BridgeReadWord(0x70000804ULL, &hidrev) ||
         !BridgeReadWord(0x7000f9d8ULL, &odm4)) return STATUS_DEVICE_NOT_READY;
