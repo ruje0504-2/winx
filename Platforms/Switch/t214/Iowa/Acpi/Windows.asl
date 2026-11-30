@@ -10,8 +10,14 @@
             {
 #include "../../GpuWindowsResources.asl"
                 Memory32Fixed (ReadWrite, T214_GPU_LIC_BASE, T214_GPU_LIC_SIZE)
+#ifdef SWITCH_IOWA_DISPLAY
+#include "../../GpuDisplayWindowsResources.asl"
+#endif
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { T214_GPU_STALL_GSI }
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { T214_GPU_NONSTALL_GSI }
+#ifdef SWITCH_IOWA_DISPLAY
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 105 }
+#endif
             })
 
             OperationRegion (HREG, SystemMemory, WINX_APB_MISC_GP_HIDREV, 4)

@@ -38,6 +38,8 @@
   DEFINE LITE_GPU_FLAGS         =
   DEFINE IOWA_GPU_FLAGS         =
   DEFINE GPU_HANDOFF_FLAGS      =
+  DEFINE B01_AUDIO_FLAGS       =
+  DEFINE GPU_DISPLAY_FLAGS      =
   DEFINE SWITCH_BOARD_FLAGS    =
 !ifdef SWITCH_BOARD_ERISTA
   DEFINE SWITCH_BOARD_FLAGS    = -DSWITCH_BOARD_ERISTA=1 -DSWITCH_BOARD_ICOSA=1
@@ -105,12 +107,6 @@
     !error "SWITCH_ERISTA_GPU requires the Hekate boot chain"
   !endif
   !ifdef SWITCH_OLED_GPU
-  !ifdef SWITCH_WOA
-    !error "Iowa/Aula GPU profiles use their dedicated SwitchFan/SPB devices"
-  !endif
-  !ifndef SWITCH_FAN_DUTY
-    !error "Iowa/Aula GPU profiles require an explicit startup fan duty"
-  !endif
     !error "Select only one of SWITCH_ERISTA_GPU and SWITCH_OLED_GPU"
   !endif
   DEFINE GPU_HANDOFF_FLAGS = -DSWITCH_ERISTA_GPU=1
@@ -132,6 +128,12 @@
   DEFINE GPU_HANDOFF_FLAGS = -DSWITCH_IOWA_GPU=1
 !endif
 !ifdef SWITCH_OLED_GPU
+  !ifdef SWITCH_WOA
+    !error "Iowa/Aula GPU profiles use their dedicated SwitchFan/SPB devices"
+  !endif
+  !ifndef SWITCH_FAN_DUTY
+    !error "Iowa/Aula GPU profiles require an explicit startup fan duty"
+  !endif
   !ifndef SWITCH_BOARD_OLED
     !error "SWITCH_OLED_GPU requires the T214/Aula (OLED) board profile"
   !endif
@@ -142,6 +144,26 @@
     !error "Select only one of SWITCH_LITE_GPU and SWITCH_OLED_GPU"
   !endif
   DEFINE GPU_HANDOFF_FLAGS = -DSWITCH_OLED_GPU=1
+!endif
+!ifdef SWITCH_B01_AUDIO
+  !ifndef SWITCH_IOWA_GPU
+    !ifndef SWITCH_OLED_GPU
+      !error "SWITCH_B01_AUDIO requires the actual Iowa/Aula GPU and I2C profile"
+    !endif
+  !endif
+  DEFINE B01_AUDIO_FLAGS = -DSWITCH_B01_AUDIO=1
+!endif
+!ifdef SWITCH_ERISTA_DISPLAY
+  !ifndef SWITCH_ERISTA_GPU
+    !error "SWITCH_ERISTA_DISPLAY requires the Icosa GPU and power profile"
+  !endif
+  DEFINE GPU_DISPLAY_FLAGS = -DSWITCH_ERISTA_DISPLAY=1
+!endif
+!ifdef SWITCH_IOWA_DISPLAY
+  !ifndef SWITCH_IOWA_GPU
+    !error "SWITCH_IOWA_DISPLAY requires the Iowa GPU and power profile"
+  !endif
+  DEFINE GPU_DISPLAY_FLAGS = -DSWITCH_IOWA_DISPLAY=1
 !endif
 !ifdef SWITCH_LITE_XUSB
   !ifndef SWITCH_WIFI_RUNTIME
@@ -350,7 +372,7 @@
 !else
   DEFINE ACPI_ASL_SWOA           =
 !endif
-  GCC:*_*_AARCH64_ASLPP_FLAGS = $(IOWA_GPU_FLAGS) $(SWITCH_BOARD_FLAGS) $(LITE_GPU_FLAGS) $(GPU_HANDOFF_FLAGS) $(LITE_GPU_IRQ_FLAGS) $(LITE_XUSB_FLAGS) $(LITE_SIO_FLAGS) $(WIFI_RUNTIME_FLAGS) $(WIFI_ERISTA_FLAGS) $(LITE_BOOT_SD_FLAGS) $(LITE_BACKLIGHT_FLAGS) $(LITE_BLUETOOTH_FLAGS) $(LITE_AUDIO_FLAGS) $(LITE_DISPLAY_FLAGS) $(LITE_SYSTEM_FLAGS) $(LITE_PERFORMANCE_FLAGS) $(LITE_FAN_FLAGS) $(LITE_POWER_FLAGS) $(LITE_POWER_IRQ_FLAGS) $(LITE_TOUCH_FLAGS) $(ACPI_ASL_SDNV) $(ACPI_ASL_SWOA) $(ACPI_ASL_EMMC) $(ACPI_ASL_XHCI) $(ACPI_ASL_EHCI) $(ACPI_ASL_EHCI_TXFILL)
+  GCC:*_*_AARCH64_ASLPP_FLAGS = $(IOWA_GPU_FLAGS) $(SWITCH_BOARD_FLAGS) $(LITE_GPU_FLAGS) $(GPU_HANDOFF_FLAGS) $(GPU_DISPLAY_FLAGS) $(B01_AUDIO_FLAGS) $(LITE_GPU_IRQ_FLAGS) $(LITE_XUSB_FLAGS) $(LITE_SIO_FLAGS) $(WIFI_RUNTIME_FLAGS) $(WIFI_ERISTA_FLAGS) $(LITE_BOOT_SD_FLAGS) $(LITE_BACKLIGHT_FLAGS) $(LITE_BLUETOOTH_FLAGS) $(LITE_AUDIO_FLAGS) $(LITE_DISPLAY_FLAGS) $(LITE_SYSTEM_FLAGS) $(LITE_PERFORMANCE_FLAGS) $(LITE_FAN_FLAGS) $(LITE_POWER_FLAGS) $(LITE_POWER_IRQ_FLAGS) $(LITE_TOUCH_FLAGS) $(ACPI_ASL_SDNV) $(ACPI_ASL_SWOA) $(ACPI_ASL_EMMC) $(ACPI_ASL_XHCI) $(ACPI_ASL_EHCI) $(ACPI_ASL_EHCI_TXFILL)
 
 ################################################################################
 #
@@ -763,6 +785,9 @@
 !endif
 !ifdef SWITCH_LITE_AUDIO
   NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/LiteAudio.inf
+!endif
+!ifdef SWITCH_B01_AUDIO
+  NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/B01Audio.inf
 !endif
 !ifdef SWITCH_LITE_PERFORMANCE
   NintendoSwitchPkg/Drivers/ClockManagementDxe/t214/LitePerformanceDxe.inf

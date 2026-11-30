@@ -172,10 +172,17 @@ typedef struct _SA_HW {
     volatile UCHAR *Gpio;
     PKTHREAD JackThread;
     KEVENT JackStop;
+#ifdef SWITCH_B01_AUDIO
+    ULONG PowerEpoch;
+#endif
 } SA_HW;
 
 static SA_HW g_Hw;
+#ifdef SWITCH_B01_AUDIO
+static WCHAR g_ParamsPath[] = L"switchb01audio\\Parameters";
+#else
 static WCHAR g_ParamsPath[] = L"switchaudio\\Parameters";
+#endif
 static LONG g_Buffers;
 static ULONG g_StateLog;
 static ULONG g_CallLog;
@@ -445,6 +452,17 @@ static BOOLEAN SaFormatOk(PKSDATAFORMAT Format)
 /* ------------------------------------------------------------- the stream */
 
 class CSaStream final : public IMiniportWaveRTStream {
+#ifdef SWITCH_B01_AUDIO
+    ULONG PowerEpoch = 0;
+    VOID SyncPowerEpoch() {
+        if (PowerEpoch != g_Hw.PowerEpoch) {
+            // A D0 restart reprograms DMA from the retained WaveRT buffer.
+            // Reset the software counters with the hardware counter epoch.
+            m_Started=FALSE;m_Periods=0;m_LastOffset=0;m_LastXfer=0;
+            PowerEpoch=g_Hw.PowerEpoch;
+        }
+    }
+#endif
 public:
     LONG m_Ref;
     PPORTWAVERTSTREAM m_PortStream;
@@ -562,6 +580,13 @@ STDMETHODIMP_(NTSTATUS) CSaStream::SetState(KSSTATE State)
     SaCall(9);
 
     KeAcquireSpinLock(&g_Hw.Lock, &Irql);
+#ifdef SWITCH_B01_AUDIO
+    if (!g_Hw.Ready) {
+        KeReleaseSpinLock(&g_Hw.Lock, Irql);
+        return STATUS_DEVICE_NOT_READY;
+    }
+    SyncPowerEpoch();
+#endif
     switch (State) {
     case KSSTATE_RUN:
         if (m_Mdl == NULL || m_Period == 0) {
@@ -658,7 +683,14 @@ STDMETHODIMP_(NTSTATUS) CSaStream::GetPosition(PKSAUDIO_POSITION Position)
     SaCall(8);
     KeAcquireSpinLock(&g_Hw.Lock, &Irql);
     ++m_PosCalls;
-    if (m_Started && m_Period != 0) {
+#ifdef SWITCH_B01_AUDIO
+    if (g_Hw.Ready) SyncPowerEpoch();
+#endif
+    if (m_Started && m_Period != 0
+#ifdef SWITCH_B01_AUDIO
+        && g_Hw.Ready
+#endif
+       ) {
         LONGLONG Now = KeQueryPerformanceCounter(NULL).QuadPart;
         ULONGLONG Inside = 0;
         UpdatePeriods(Now);
@@ -936,7 +968,11 @@ static NTSTATUS SaCodecWrite(UCHAR Reg, USHORT Value)
 {
     IO_STATUS_BLOCK Iosb;
     UCHAR Buf[3] = { Reg, (UCHAR)(Value >> 8), (UCHAR)Value };
-    return ZwWriteFile(g_Hw.Spb, NULL, NULL, NULL, &Iosb, Buf, sizeof(Buf), NULL, NULL);
+    NTSTATUS Status=ZwWriteFile(g_Hw.Spb, NULL, NULL, NULL, &Iosb, Buf, sizeof(Buf), NULL, NULL);
+#ifdef SWITCH_B01_AUDIO
+    if (NT_SUCCESS(Status) && Iosb.Information != sizeof(Buf)) return STATUS_DEVICE_PROTOCOL_ERROR;
+#endif
+    return Status;
 }
 
 static NTSTATUS SaCodecRead(UCHAR Reg, USHORT *Value)
@@ -1051,7 +1087,7 @@ static VOID SaJackThread(PVOID Context)
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
-static VOID SaJackStop(VOID)
+static VOID SaJackPause(VOID)
 {
     if (g_Hw.JackThread != NULL) {
         KeSetEvent(&g_Hw.JackStop, IO_NO_INCREMENT, FALSE);
@@ -1059,6 +1095,11 @@ static VOID SaJackStop(VOID)
         ObDereferenceObject(g_Hw.JackThread);
         g_Hw.JackThread = NULL;
     }
+}
+
+static VOID SaJackStop(VOID)
+{
+    SaJackPause();
     if (g_Hw.Spb != NULL) {
         ZwClose(g_Hw.Spb);
         g_Hw.Spb = NULL;
@@ -1112,6 +1153,13 @@ static VOID SaJackStart(PRESOURCELIST ResourceList)
     }
 }
 
+#ifdef SWITCH_B01_AUDIO
+#include "b01_power.h"
+#define SA_START_RESULT(s) SaB01StartResult(s)
+#else
+#define SA_START_RESULT(s) (s)
+#endif
+
 static NTSTATUS SaStartDevice(PDEVICE_OBJECT DeviceObject, PIRP Irp, PRESOURCELIST ResourceList)
 {
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Mem0, Mem1;
@@ -1121,6 +1169,11 @@ static NTSTATUS SaStartDevice(PDEVICE_OBJECT DeviceObject, PIRP Irp, PRESOURCELI
     CSaTopo *Topo;
     NTSTATUS Status;
 
+#ifdef SWITCH_B01_AUDIO
+    ULONG Chip = ReadPhys(0x70000804), Board = ReadPhys(0x7000f9d8) & 0xf0104;
+    if ((Chip & 0xfff0) != 0x2120 || (Board != 0x10000 && Board != 0x40000))
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+#endif
     (VOID)RtlCreateRegistryKey(RTL_REGISTRY_SERVICES, g_ParamsPath);
     SaTrace(L"Stage", 1);
     SaTrace(L"DriverVersion", 9);
@@ -1128,14 +1181,14 @@ static NTSTATUS SaStartDevice(PDEVICE_OBJECT DeviceObject, PIRP Irp, PRESOURCELI
     Mem1 = ResourceList->FindTranslatedEntry(CmResourceTypeMemory, 1);
     if (Mem0 == NULL || Mem1 == NULL || Mem0->u.Memory.Length < AHUB_LENGTH || Mem1->u.Memory.Length < ADMA_LENGTH) {
         SaTrace(L"Stage", 0x10);
-        return STATUS_DEVICE_CONFIGURATION_ERROR;
+        return SA_START_RESULT(STATUS_DEVICE_CONFIGURATION_ERROR);
     }
 
     Ape = SaCheckApe();
     SaTrace(L"ApeCheck", Ape);
     if (Ape != 0xF) {
         SaTrace(L"Stage", 0x11);                   /* UEFI older than R402: do not touch the AHUB */
-        return STATUS_DEVICE_NOT_READY;
+        return SA_START_RESULT(STATUS_DEVICE_NOT_READY);
     }
     if (g_Hw.Ahub == NULL) {
         g_Hw.Ahub = (volatile UCHAR *)MmMapIoSpaceEx(Mem0->u.Memory.Start, AHUB_LENGTH, PAGE_READWRITE | PAGE_NOCACHE);
@@ -1144,7 +1197,7 @@ static NTSTATUS SaStartDevice(PDEVICE_OBJECT DeviceObject, PIRP Irp, PRESOURCELI
         g_Hw.Adma = (volatile UCHAR *)MmMapIoSpaceEx(Mem1->u.Memory.Start, ADMA_LENGTH, PAGE_READWRITE | PAGE_NOCACHE);
     }
     if (g_Hw.Ahub == NULL || g_Hw.Adma == NULL) {
-        return STATUS_INSUFFICIENT_RESOURCES;
+        return SA_START_RESULT(STATUS_INSUFFICIENT_RESOURCES);
     }
     SaAdmaStop();
     SaTrace(L"I2sEnable", RdAhub(I2S1_ENABLE));
@@ -1153,7 +1206,7 @@ static NTSTATUS SaStartDevice(PDEVICE_OBJECT DeviceObject, PIRP Irp, PRESOURCELI
     SaTrace(L"AdmaifCtrl", RdAhub(ADMAIF_TX1_ACIF_CTRL));
     if (RdAhub(I2S1_ENABLE) == 0 || RdAhub(XBAR_I2S1_RX_MUX) != 1) {
         SaTrace(L"Stage", 0x12);                   /* clocks on but the path is not set up */
-        return STATUS_DEVICE_NOT_READY;
+        return SA_START_RESULT(STATUS_DEVICE_NOT_READY);
     }
     SaTrace(L"Stage", 2);
     // These always-on registers expose the electrical/clock state inherited
@@ -1180,7 +1233,7 @@ static NTSTATUS SaStartDevice(PDEVICE_OBJECT DeviceObject, PIRP Irp, PRESOURCELI
     if (Wave == NULL || Topo == NULL) {
         if (Wave != NULL) Wave->Release();
         if (Topo != NULL) Topo->Release();
-        return STATUS_INSUFFICIENT_RESOURCES;
+        return SA_START_RESULT(STATUS_INSUFFICIENT_RESOURCES);
     }
     Status = SaInstallSubdevice(DeviceObject, Irp, L"Wave", CLSID_PortWaveRT, static_cast<IMiniportWaveRT *>(Wave),
                                 ResourceList, &WavePort);
@@ -1202,8 +1255,11 @@ static NTSTATUS SaStartDevice(PDEVICE_OBJECT DeviceObject, PIRP Irp, PRESOURCELI
         g_Hw.Ready = TRUE;
         SaTrace(L"Stage", 3);
         SaJackStart(ResourceList);
+#ifdef SWITCH_B01_AUDIO
+        Status = SaB01PowerAttach(DeviceObject, ResourceList);
+#endif
     }
-    return Status;
+    return SA_START_RESULT(Status);
 }
 
 static PDRIVER_DISPATCH g_PcPnp;
@@ -1213,6 +1269,9 @@ static NTSTATUS SaDispatchPnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     UCHAR Minor = IoGetCurrentIrpStackLocation(Irp)->MinorFunction;
     NTSTATUS Status;
     if (Minor == IRP_MN_STOP_DEVICE || Minor == IRP_MN_REMOVE_DEVICE || Minor == IRP_MN_SURPRISE_REMOVAL) {
+#ifdef SWITCH_B01_AUDIO
+        SaB01PowerDetach(DeviceObject);
+#endif
         KIRQL Irql;
         SaJackStop();
         KeAcquireSpinLock(&g_Hw.Lock, &Irql);

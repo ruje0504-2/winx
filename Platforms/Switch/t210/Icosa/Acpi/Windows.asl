@@ -11,8 +11,14 @@
 #include "../../../t214/GpuWindowsResources.asl"
                 Memory32Fixed (ReadWrite, T214_GPU_LIC_BASE, T214_GPU_LIC_SIZE)
                 Memory32Fixed (ReadOnly, WINX_T210_GPU_SPEEDO_REV_BASE, 12)
+#ifdef SWITCH_ERISTA_DISPLAY
+#include "../../../t214/GpuDisplayWindowsResources.asl"
+#endif
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { T214_GPU_STALL_GSI }
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { T214_GPU_NONSTALL_GSI }
+#ifdef SWITCH_ERISTA_DISPLAY
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 105 }
+#endif
             })
 
             OperationRegion (HREG, SystemMemory, WINX_APB_MISC_GP_HIDREV, 4)

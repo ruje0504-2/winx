@@ -54,3 +54,23 @@
             })
             Method (_STA, 0, NotSerialized) { Return (\_SB.GPU0._STA ()) }
         }
+
+#ifdef SWITCH_B01_AUDIO
+        Device (AUD0)
+        {
+#ifdef SWITCH_BOARD_IOWA
+            Name (_HID, "SWOA0C03")
+#else
+            Name (_HID, "SWOA0C04")
+#endif
+            Name (_UID, Zero)
+            Name (_DEP, Package () { \_SB.I2C1 })
+            Name (_CRS, ResourceTemplate () {
+                Memory32Fixed (ReadWrite, 0x702D0000, 0x2000)
+                Memory32Fixed (ReadWrite, 0x702E2000, 0x1000)
+                I2cSerialBusV2 (0x1C, ControllerInitiated, 100000, AddressingMode7Bit, "\\_SB.I2C1", 0, ResourceConsumer, , Exclusive, )
+            })
+            // Runtime driver checks live APE/clocks/I2S before touching AHUB.
+            Method (_STA, 0, NotSerialized) { Return (\_SB.GPU0._STA ()) }
+        }
+#endif
