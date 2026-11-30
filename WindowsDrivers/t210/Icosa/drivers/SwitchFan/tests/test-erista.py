@@ -40,6 +40,7 @@ typedef struct {int64_t QuadPart;} PHYSICAL_ADDRESS, LARGE_INTEGER;
 #define TMP451_REMOTE 1
 #define DP_RAIL_QUERY 0x110u
 #define DP_RAIL_RELEASE 0x113u
+#define DP_SHARED_LEVEL2 0x115u
 static ULONG hidrev=0x2110, odm4=4, reset=0x1000000, clamp=1, pllp=0x48000000;
 static UCHAR pmic[256], system_pmic[256];
 static ULONG writes, delays;

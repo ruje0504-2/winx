@@ -87,7 +87,7 @@ static NTSTATUS SwB01GpuOperation(PSWFAN_DEVICE dev,BRIDGE_REQUEST *op)
     NTSTATUS status;
     if(dev->Stopping || !dev->Pmic || !dev->Sensor)return STATUS_DEVICE_NOT_READY;
     g_B01Device=dev;
-    if(op->reg>=DP_RAIL_QUERY&&op->reg<=DP_RAIL_RELEASE)
+    if(op->reg>=DP_RAIL_QUERY&&op->reg<=DP_SHARED_LEVEL2)
         return SwDpRailRequest(dev->SystemPmic,dev->DpBoard,op);
     if(op->reg==BRIDGE_QUERY_ADDRESS || op->reg==RAIL_CLAIM || op->reg==RAIL_RELEASE ||
        (op->reg==BRIDGE_REPORT_GPU_STATUS && (op->address&RAIL_HANDOFF_MASK)==RAIL_HANDOFF_MAGIC))

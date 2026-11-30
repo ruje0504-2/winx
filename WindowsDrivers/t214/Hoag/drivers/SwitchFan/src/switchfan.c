@@ -750,7 +750,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
         (VOID)RtlCreateRegistryKey(RTL_REGISTRY_ABSOLUTE, SwFanParamsPath);
     }
 #ifdef SWITCH_B01_GPU
-    SwFanTrace(L"DriverVersion", 2);
+    SwFanTrace(L"DriverVersion", 3);
 #else
     SwFanTrace(L"DriverVersion", 11);
 #endif

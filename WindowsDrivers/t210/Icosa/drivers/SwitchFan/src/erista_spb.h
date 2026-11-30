@@ -55,7 +55,7 @@ static NTSTATUS EristaRequest(PSWFAN_DEVICE dev, BRIDGE_REQUEST *r)
         !BridgeReadWord(0x7000f9d8ULL, &odm4)) return STATUS_DEVICE_NOT_READY;
     if ((hidrev & 0xfff0u) != 0x2110u || (odm4 & 0xf0104u) != 4u)
         return STATUS_NOT_SUPPORTED;
-    if(r->reg>=DP_RAIL_QUERY&&r->reg<=DP_RAIL_RELEASE)
+    if(r->reg>=DP_RAIL_QUERY&&r->reg<=DP_SHARED_LEVEL2)
         return SwDpRailRequest(dev->SystemPmic,0,r);
     if (r->reg == BRIDGE_QUERY_ADDRESS || r->reg == RAIL_CLAIM || r->reg == RAIL_RELEASE ||
         (r->reg == BRIDGE_REPORT_GPU_STATUS && (r->address & RAIL_HANDOFF_MASK) == RAIL_HANDOFF_MAGIC))

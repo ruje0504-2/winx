@@ -16,9 +16,15 @@
                 // from Tegra210's SoC DTS; ODM4 verifies actual Aula at start.
                 Memory32Fixed (ReadWrite, 0x54300000, 0x00040000)
                 Memory32Fixed (ReadOnly, 0x7000F9D8, 4)
+#ifdef SWITCH_DOCK_DISPLAY
+#include "../../GpuDockWindowsResources.asl"
+#endif
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { T214_GPU_STALL_GSI }
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { T214_GPU_NONSTALL_GSI }
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 105 }
+#ifdef SWITCH_DOCK_DISPLAY
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { T210_DOCK_DC_GSI }
+#endif
             })
 
             OperationRegion (HREG, SystemMemory, WINX_APB_MISC_GP_HIDREV, 4)

@@ -807,7 +807,10 @@
 
   # Drivers
   NintendoSwitchPkg/Drivers/SidebandButtonDxe/SidebandButtonDxe.inf
-  NintendoSwitchPkg/Drivers/ClockManagementDxe/ClockManagementDxe.inf
+  NintendoSwitchPkg/Drivers/ClockManagementDxe/ClockManagementDxe.inf {
+    <BuildOptions>
+      GCC:*_*_AARCH64_CC_FLAGS = $(DOCK_DISPLAY_FLAGS)
+  }
   NintendoSwitchPkg/Drivers/PmicDxe/PmicDxe.inf
 !ifdef SWITCH_LITE_BLUETOOTH
   NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/LiteBluetooth.inf

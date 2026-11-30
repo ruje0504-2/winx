@@ -14,10 +14,17 @@
 #ifdef SWITCH_ERISTA_DISPLAY
 #include "../../../t214/GpuDisplayWindowsResources.asl"
 #endif
+#ifdef SWITCH_DOCK_DISPLAY
+#include "../../../t214/GpuDockWindowsResources.asl"
+                Memory32Fixed (ReadOnly, WINX_FUSE_ODM4_ADDRESS, 4)
+#endif
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { T214_GPU_STALL_GSI }
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { T214_GPU_NONSTALL_GSI }
 #ifdef SWITCH_ERISTA_DISPLAY
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 105 }
+#endif
+#ifdef SWITCH_DOCK_DISPLAY
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { T210_DOCK_DC_GSI }
 #endif
             })
 

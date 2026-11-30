@@ -10,18 +10,60 @@
 #define DP_RAIL_CLAIM 0x111u
 #define DP_RAIL_ENABLE 0x112u
 #define DP_RAIL_RELEASE 0x113u
+#define DP_SHARED_READ 0x114u
+#define DP_SHARED_LEVEL2 0x115u
 #define DP_RAIL_MAGIC 0x4450524cu
 #define DP_RAIL_ABI 0x00010001u
 #define DP_RAIL_ACK 0x80000000u
 #define DP_RAIL_OWNED 1u
 #define DP_RAIL_ISOLATED 4u
+#define DP_RAIL_SHARED_IO 8u
 
 static struct {
-    BOOLEAN owned,changed,enabled;
+    BOOLEAN owned,changed,enabled,level2_changed;
     ULONG sequence,token,board;
+    ULONG level2;
     UCHAR cfg,fps;
     WDFIOTARGET target;
 } g_dpRail;
+
+/* The first CAR page is already used by the CPU-clock provider. Do not
+ * assign a second overlapping KMD resource. Expose only the display's
+ * required readonly words and its one SLCG override bit, under this lock.
+ * HPD reads inspect the firmware's SFIO handoff; never write GpioClx pins. */
+static BOOLEAN SwDpLevel2Write(ULONG value)
+{
+    PHYSICAL_ADDRESS address;address.QuadPart=0x600060f8ULL;
+    volatile ULONG *reg=MmMapIoSpace(address,sizeof(*reg),MmNonCached);
+    if(!reg)return FALSE;
+    ULONG old=READ_REGISTER_ULONG((PULONG)reg),after=MAXULONG;
+    if(old!=MAXULONG){
+        WRITE_REGISTER_ULONG((PULONG)reg,(old&~4u)|(value&4u));
+        after=READ_REGISTER_ULONG((PULONG)reg);
+    }
+    MmUnmapIoSpace((PVOID)reg,sizeof(*reg));
+    return after!=MAXULONG&&(after&4u)==(value&4u);
+}
+static NTSTATUS SwDpSharedRequest(ULONG board,BRIDGE_REQUEST *r)
+{
+    if(!g_dpRail.owned||g_dpRail.board!=board||r->write!=g_dpRail.token)
+        return STATUS_INVALID_DEVICE_STATE;
+    if(r->reg==DP_SHARED_READ){
+        switch(r->address){case 0x60006004:case 0x60006010:case 0x60006018:
+        case 0x60006028:case 0x60006030:case 0x60006050:case 0x60006080:case 0x60006084:
+        case 0x600060a0:case 0x600060f8:case 0x7000319c:case 0x6000d700:{
+            ULONG value;
+            if(!BridgeReadWord(r->address,&value))return STATUS_IO_DEVICE_ERROR;
+            r->value=value;return STATUS_SUCCESS;}
+        default:return STATUS_INVALID_PARAMETER;}
+    }
+    if(r->reg!=DP_SHARED_LEVEL2||r->address!=0x600060f8||(r->value&~4u))return STATUS_INVALID_PARAMETER;
+    if(!g_dpRail.level2_changed){
+        if(!BridgeReadWord(r->address,&g_dpRail.level2))return STATUS_IO_DEVICE_ERROR;
+        g_dpRail.level2_changed=TRUE;
+    }
+    return SwDpLevel2Write(r->value)?STATUS_SUCCESS:STATUS_IO_DEVICE_ERROR;
+}
 
 static BOOLEAN SwDpIsolated(VOID)
 {
@@ -65,6 +107,7 @@ static NTSTATUS SwDpReleaseOwned(VOID)
 {
     if(!g_dpRail.owned)return STATUS_SUCCESS;
     if(!SwDpIsolated())return STATUS_DEVICE_BUSY;
+    if(g_dpRail.level2_changed&&!SwDpLevel2Write(g_dpRail.level2))return STATUS_IO_DEVICE_ERROR;
     if(g_dpRail.changed) {
         NTSTATUS s=SwDpWrite(g_dpRail.target,0x33,g_dpRail.cfg);
         if(!NT_SUCCESS(s))return s;
@@ -72,7 +115,7 @@ static NTSTATUS SwDpReleaseOwned(VOID)
         s=SwDpWrite(g_dpRail.target,0x4e,g_dpRail.fps);
         if(!NT_SUCCESS(s))return s;
     }
-    g_dpRail.owned=g_dpRail.changed=g_dpRail.enabled=FALSE;
+    g_dpRail.owned=g_dpRail.changed=g_dpRail.enabled=g_dpRail.level2_changed=FALSE;
     g_dpRail.target=NULL;return STATUS_SUCCESS;
 }
 static NTSTATUS SwDpRailRequest(WDFIOTARGET target,ULONG board,BRIDGE_REQUEST *r)
@@ -80,10 +123,11 @@ static NTSTATUS SwDpRailRequest(WDFIOTARGET target,ULONG board,BRIDGE_REQUEST *r
     UCHAR cfg,fps;NTSTATUS s;
     if(!target)return STATUS_NOT_SUPPORTED;
     if(board!=0&&board!=2&&board!=3)return STATUS_NOT_SUPPORTED;
+    if(r->reg==DP_SHARED_READ||r->reg==DP_SHARED_LEVEL2)return SwDpSharedRequest(board,r);
     if(r->reg==DP_RAIL_QUERY&&!r->write&&r->address==DP_RAIL_MAGIC) {
         s=SwFanReadReg(target,0x33,&cfg);if(NT_SUCCESS(s))s=SwFanReadReg(target,0x4e,&fps);
         if(!NT_SUCCESS(s))return s;
-        r->address=DP_RAIL_ACK|(g_dpRail.owned?DP_RAIL_OWNED:0)|(SwDpIsolated()?DP_RAIL_ISOLATED:0);
+        r->address=DP_RAIL_ACK|DP_RAIL_SHARED_IO|(g_dpRail.owned?DP_RAIL_OWNED:0)|(SwDpIsolated()?DP_RAIL_ISOLATED:0);
         r->write=(g_dpRail.sequence<<16)|g_dpRail.token;
         r->value=(board<<16)|((ULONG)fps<<8)|cfg;return STATUS_SUCCESS;
     }
@@ -99,7 +143,7 @@ static NTSTATUS SwDpRailRequest(WDFIOTARGET target,ULONG board,BRIDGE_REQUEST *r
         if(g_dpRail.sequence<r->address)g_dpRail.sequence=r->address;
         g_dpRail.token=g_dpRail.sequence;g_dpRail.cfg=cfg;g_dpRail.fps=fps;
         g_dpRail.target=target;g_dpRail.board=board;g_dpRail.owned=TRUE;
-        g_dpRail.changed=g_dpRail.enabled=FALSE;r->address=DP_RAIL_ACK|g_dpRail.token;
+        g_dpRail.changed=g_dpRail.enabled=g_dpRail.level2_changed=FALSE;r->address=DP_RAIL_ACK|g_dpRail.token;
         return STATUS_SUCCESS;
     }
     if((r->reg==DP_RAIL_ENABLE||r->reg==DP_RAIL_RELEASE)&&r->write==1&&r->address==0x3c&&!(r->value&0xffff)) {

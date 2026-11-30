@@ -344,7 +344,13 @@
             Name (_UID, Zero)
             Name (_CRS, ResourceTemplate ()
             {
+#ifdef SWITCH_ERISTA_GPU
+                // switchcpu.c touches only 020/e0/e4 and accepts >=0x100.
+                // Leave GPU/DP CAR ranges with GPU0. Preserve the legacy profile.
+                Memory32Fixed (ReadWrite, 0x60006000, 0x00000100)
+#else
                 Memory32Fixed (ReadWrite, 0x60006000, 0x00001000)
+#endif
                 I2cSerialBusV2 (0x001B, ControllerInitiated, 400000, AddressingMode7Bit, "\\_SB.I2C5", 0x00, ResourceConsumer, , Exclusive, )
                 I2cSerialBusV2 (0x004C, ControllerInitiated, 100000, AddressingMode7Bit, "\\_SB.I2C1", 0x00, ResourceConsumer, , Shared, )
             })
