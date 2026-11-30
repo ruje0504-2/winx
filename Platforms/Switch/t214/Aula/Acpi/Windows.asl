@@ -4,6 +4,7 @@
         {
             Name (_HID, T214_GPU_ACPI_ID)
             Name (_UID, Zero)
+            Name (_DEP, Package () { \_SB.FAN0 })
             Name (_CLS, Package () { 0x03, 0x02, Zero })
             Name (_CRS, ResourceTemplate ()
             {

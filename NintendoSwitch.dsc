@@ -105,11 +105,23 @@
     !error "SWITCH_ERISTA_GPU requires the Hekate boot chain"
   !endif
   !ifdef SWITCH_OLED_GPU
+  !ifdef SWITCH_WOA
+    !error "Iowa/Aula GPU profiles use their dedicated SwitchFan/SPB devices"
+  !endif
+  !ifndef SWITCH_FAN_DUTY
+    !error "Iowa/Aula GPU profiles require an explicit startup fan duty"
+  !endif
     !error "Select only one of SWITCH_ERISTA_GPU and SWITCH_OLED_GPU"
   !endif
   DEFINE GPU_HANDOFF_FLAGS = -DSWITCH_ERISTA_GPU=1
 !endif
 !ifdef SWITCH_IOWA_GPU
+  !ifdef SWITCH_WOA
+    !error "Iowa/Aula GPU profiles use their dedicated SwitchFan/SPB devices"
+  !endif
+  !ifndef SWITCH_FAN_DUTY
+    !error "Iowa/Aula GPU profiles require an explicit startup fan duty"
+  !endif
   !ifndef SWITCH_BOARD_MARIKO
     !error "SWITCH_IOWA_GPU requires the Iowa board profile"
   !endif
@@ -769,11 +781,21 @@
   NintendoSwitchPkg/Drivers/PinMuxDxe/PinMuxDxe.inf
   NintendoSwitchPkg/Drivers/TouchPanelDxe/TouchPanelDxe.inf
 !ifndef SWITCH_WOA
+!ifdef SWITCH_IOWA_GPU
+  NintendoSwitchPkg/Drivers/FanDxe/B01GpuFanPower.inf
+!endif
+!ifdef SWITCH_OLED_GPU
+  NintendoSwitchPkg/Drivers/FanDxe/B01GpuFanPower.inf
+!endif
+!ifndef SWITCH_IOWA_GPU
+!ifndef SWITCH_OLED_GPU
 !ifdef SWITCH_FAN_DUTY
 !ifdef SWITCH_LITE_FAN
   NintendoSwitchPkg/Drivers/FanDxe/LiteFanPower.inf
 !else
   NintendoSwitchPkg/Drivers/FanDxe/FanDxe.inf
+!endif
+!endif
 !endif
 !endif
   NintendoSwitchPkg/Drivers/EhciPciEmulationDxe/PciEmulation.inf

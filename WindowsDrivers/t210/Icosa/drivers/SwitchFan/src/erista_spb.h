@@ -56,7 +56,7 @@ static NTSTATUS EristaRequest(PSWFAN_DEVICE dev, BRIDGE_REQUEST *r)
         return STATUS_NOT_SUPPORTED;
     if (r->reg == BRIDGE_QUERY_ADDRESS || r->reg == RAIL_CLAIM || r->reg == RAIL_RELEASE ||
         (r->reg == BRIDGE_REPORT_GPU_STATUS && (r->address & RAIL_HANDOFF_MASK) == RAIL_HANDOFF_MAGIC))
-        return EristaRailRequest(r);
+        return SwGpuRailRequest(r, ERISTA_GPU_PMIC);
     if (r->address == ERISTA_GPU_PMIC) return EristaRawRequest(r);
     if (r->address || r->write > 1) return STATUS_INVALID_PARAMETER;
     switch (r->reg) {
@@ -103,7 +103,7 @@ static NTSTATUS SwFanGpuQueryStop(WDFDEVICE device)
     PSWFAN_DEVICE dev = SwFanGetDevice(device);
     NTSTATUS status;
     WdfWaitLockAcquire(dev->BacklightLock, NULL);
-    status = g_erista.owned ? STATUS_DEVICE_BUSY : STATUS_SUCCESS;
+    status = g_gpuRail.owned ? STATUS_DEVICE_BUSY : STATUS_SUCCESS;
     WdfWaitLockRelease(dev->BacklightLock);
     return status;
 }

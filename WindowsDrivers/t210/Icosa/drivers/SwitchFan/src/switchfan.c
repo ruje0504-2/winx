@@ -340,7 +340,7 @@ NTSTATUS SwFanEvtReleaseHardware(WDFDEVICE Device, WDFCMRESLIST Translated)
     UNREFERENCED_PARAMETER(Translated);
     WdfWaitLockAcquire(Dev->BacklightLock, NULL);
     g_EristaDevice = Dev;
-    NTSTATUS status = EristaRestore();
+    NTSTATUS status = SwGpuReleaseOwned();
     if (!NT_SUCCESS(status)) { WdfWaitLockRelease(Dev->BacklightLock); return status; }
     if (Dev->GpuPmic) { WdfObjectDelete(Dev->GpuPmic); Dev->GpuPmic = NULL; }
     if (Dev->SystemPmic) { WdfObjectDelete(Dev->SystemPmic); Dev->SystemPmic = NULL; }

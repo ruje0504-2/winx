@@ -1,3 +1,6 @@
+#if defined(SWITCH_IOWA_GPU) || defined(SWITCH_OLED_GPU)
+#include "../../../Platforms/Switch/t214/GpuPowerWindows.asl"
+#endif
 #if defined(SWITCH_ERISTA_GPU) && defined(SWITCH_BOARD_ICOSA)
 #include "../../../Platforms/Switch/t210/Icosa/Acpi/Windows.asl"
 #endif

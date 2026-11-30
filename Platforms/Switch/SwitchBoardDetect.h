@@ -56,7 +56,7 @@ WinxSwitchDetectBoard (
   VOID
   )
 {
-  WINX_SWITCH_BOARD_INFO Info = { 0 };
+  WINX_SWITCH_BOARD_INFO Info = { WinxSwitchBoardUnknown, 0, 0, 0, 0 };
 #ifdef SWITCH_QEMU_TEST
   // The generic QEMU virt machine has no Tegra MMIO window. This opt-in
   // build switch exercises the menu without touching physical board registers.

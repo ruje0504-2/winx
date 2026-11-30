@@ -88,13 +88,13 @@ static ULONG claim(void) {
     return op.address&0xffff;
 }
 static void snapshot(void) {
-    memset(&g_erista,0,sizeof(g_erista));
+    memset(&g_gpuRail,0,sizeof(g_gpuRail));
     pmic[0]=0x10;pmic[1]=0x91;pmic[2]=0xa2;pmic[3]=0xcf;
     system_pmic[0x3c]=0x04;system_pmic[0x40]=0xc5;
     writes=delays=0;fail_read=fail_write=false;reset=0x1000000;clamp=1;
 }
 static void restored(void) {
-    assert(!g_erista.owned && pmic[0]==0x10 && pmic[1]==0x91 && pmic[2]==0xa2 && pmic[3]==0xcf);
+    assert(!g_gpuRail.owned && pmic[0]==0x10 && pmic[1]==0x91 && pmic[2]==0xa2 && pmic[3]==0xcf);
     assert(system_pmic[0x3c]==0x04 && (system_pmic[0x40]&0x40));
 }
 int main(void) {
@@ -112,12 +112,12 @@ int main(void) {
         ULONG n=writes;
         assert(req(0x1c,2,1,0)==STATUS_ACCESS_DENIED && req(0x1b,0,1,0)==STATUS_INVALID_PARAMETER && writes==n);
         reset=0;clamp=0;
-        assert(req(0x1c,RAIL_RELEASE,1,token<<16)==STATUS_DEVICE_BUSY && g_erista.owned && writes==n);
+        assert(req(0x1c,RAIL_RELEASE,1,token<<16)==STATUS_DEVICE_BUSY && g_gpuRail.owned && writes==n);
         assert(req(RAIL_HANDOFF_MAGIC|0x1c,BRIDGE_REPORT_GPU_STATUS,1,(token<<16)|RAIL_HANDOFF)==0);
         q=(BRIDGE_REQUEST){RAIL_QUERY_MAGIC,BRIDGE_QUERY_ADDRESS,0,0};
         assert(EristaRequest(&dev,&q)==0 && q.address==(RAIL_ACK|RAIL_CLAIMED|RAIL_HANDOFF));
         reset=0x1000000;clamp=1;
-        assert(req(0x1c,RAIL_RELEASE,1,(token+1)<<16)==STATUS_INVALID_DEVICE_STATE && g_erista.owned);
+        assert(req(0x1c,RAIL_RELEASE,1,(token+1)<<16)==STATUS_INVALID_DEVICE_STATE && g_gpuRail.owned);
         system_pmic[0x40]^=2; /* An unrelated GPIO mux changed after our snapshot. */
         assert(req(0x1c,RAIL_RELEASE,1,token<<16)==0);restored();
         assert(system_pmic[0x40]==0xc7 && delays==2);
@@ -130,14 +130,14 @@ int main(void) {
     const UCHAR regs[]={0,1,2,3,0x3c,0x40};
     for(unsigned i=0;i<6;++i) {
         snapshot();fail_read=true;fail_address=addrs[i];fail_reg=regs[i];
-        assert(req(1,RAIL_CLAIM,1,RAIL_ABI)==STATUS_IO_DEVICE_ERROR && !writes && !g_erista.owned);
+        assert(req(1,RAIL_CLAIM,1,RAIL_ABI)==STATUS_IO_DEVICE_ERROR && !writes && !g_gpuRail.owned);
         fail_read=false;ULONG token=claim();
         fail_write=true;
-        if(i!=1) assert(req(0x1c,0,1,63)==STATUS_IO_DEVICE_ERROR && g_erista.owned);
+        if(i!=1) assert(req(0x1c,0,1,63)==STATUS_IO_DEVICE_ERROR && g_gpuRail.owned);
         fail_write=false;
         assert(req(0x1c,0,1,63)==0 && req(0x1c,1,1,63)==0 && req(0x1c,0,1,0xbf)==0);
         fail_write=true;
-        assert(req(0x1c,RAIL_RELEASE,1,token<<16)==STATUS_IO_DEVICE_ERROR && g_erista.owned);
+        assert(req(0x1c,RAIL_RELEASE,1,token<<16)==STATUS_IO_DEVICE_ERROR && g_gpuRail.owned);
         fail_write=false;
         assert(req(0x1c,RAIL_RELEASE,1,token<<16)==0);restored();
     }

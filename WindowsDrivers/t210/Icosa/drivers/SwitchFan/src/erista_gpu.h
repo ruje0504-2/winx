@@ -7,42 +7,7 @@
 #define ERISTA_GPIO6 0x3cu
 #define ERISTA_GPIO_ALT 0x40u
 #define ERISTA_ENABLE 0x80u
-#define RAIL_ABI 0x00010001u
-#define RAIL_QUERY_MAGIC 0x5241494cu
-#define RAIL_ACK 0x80000000u
-#define RAIL_CLAIMED 1u
-#define RAIL_HANDOFF 2u
-#define RAIL_ISOLATED 4u
-#define RAIL_RELEASE 0x10du
-#define RAIL_CLAIM 0x10eu
-#define RAIL_HANDOFF_MASK 0xffffff00u
-#define RAIL_HANDOFF_MAGIC 0x52484f00u
-
-static struct {
-    BOOLEAN owned, changed, prepared, handoff;
-    ULONG token, sequence;
-    UCHAR saved[6]; /* VOUT, VOUT_DVS, CONTROL1/2, GPIO6, alternate-function bit */
-} g_erista;
-
-static BOOLEAN BridgeReadWord(ULONGLONG physical, ULONG *value)
-{
-    PHYSICAL_ADDRESS address;
-    volatile ULONG *reg;
-    address.QuadPart = physical;
-    reg = MmMapIoSpace(address, sizeof(*reg), MmNonCached);
-    if (!reg) return FALSE;
-    *value = *reg;
-    MmUnmapIoSpace((PVOID)reg, sizeof(*reg));
-    return *value != MAXULONG;
-}
-
-static BOOLEAN EristaIsolated(VOID)
-{
-    ULONG reset, clamp;
-    return BridgeReadWord(0x6000628cULL, &reset) &&
-           BridgeReadWord(0x7000e6d4ULL, &clamp) &&
-           (reset & 0x01000000u) && (clamp & 1u);
-}
+#include "../../../../../Common/SwitchFan/rail.h"
 
 static BOOLEAN EristaWrite(UCHAR address, UCHAR reg, UCHAR value)
 {
@@ -58,12 +23,23 @@ static VOID EristaDisableDelay(VOID)
     KeDelayExecutionThread(KernelMode, FALSE, &delay);
 }
 
+static NTSTATUS SwGpuSnapshot(VOID)
+{
+    for (ULONG i = 0; i < 4; ++i)
+        if (!PmicReadRetry(ERISTA_GPU_PMIC, (UCHAR)i, &g_gpuRail.saved[i]))
+            return STATUS_IO_DEVICE_ERROR;
+    if (!PmicReadRetry(ERISTA_SYSTEM_PMIC, ERISTA_GPIO6, &g_gpuRail.saved[4]) ||
+        !PmicReadRetry(ERISTA_SYSTEM_PMIC, ERISTA_GPIO_ALT, &g_gpuRail.saved[5]))
+        return STATUS_IO_DEVICE_ERROR;
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS EristaPrepare(VOID)
 {
     UCHAR alternate, enable;
-    if (!g_erista.owned || !EristaIsolated()) return STATUS_INVALID_DEVICE_STATE;
-    if (g_erista.prepared) return STATUS_SUCCESS;
-    g_erista.changed = TRUE;
+    if (!g_gpuRail.owned || !SwGpuIsolated()) return STATUS_INVALID_DEVICE_STATE;
+    if (g_gpuRail.prepared) return STATUS_SUCCESS;
+    g_gpuRail.changed = TRUE;
     if (!PmicReadRetry(ERISTA_GPU_PMIC, 0, &enable) ||
         !EristaWrite(ERISTA_GPU_PMIC, 0, enable & ~ERISTA_ENABLE))
         return STATUS_IO_DEVICE_ERROR;
@@ -76,79 +52,31 @@ static NTSTATUS EristaPrepare(VOID)
         !EristaWrite(ERISTA_SYSTEM_PMIC, ERISTA_GPIO_ALT, alternate & ~0x40u) ||
         !EristaWrite(ERISTA_SYSTEM_PMIC, ERISTA_GPIO6, 0x09))
         return STATUS_IO_DEVICE_ERROR;
-    g_erista.prepared = TRUE;
+    g_gpuRail.prepared = TRUE;
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS EristaRestore(VOID)
+static NTSTATUS SwGpuRestore(VOID)
 {
     UCHAR enable, alternate;
-    if (!g_erista.owned) return STATUS_SUCCESS;
-    if (!EristaIsolated()) return STATUS_DEVICE_BUSY;
-    if (g_erista.changed) {
+    if (!g_gpuRail.owned) return STATUS_SUCCESS;
+    if (!SwGpuIsolated()) return STATUS_DEVICE_BUSY;
+    if (g_gpuRail.changed) {
         if (!PmicReadRetry(ERISTA_GPU_PMIC, 0, &enable) ||
             !EristaWrite(ERISTA_GPU_PMIC, 0, enable & ~ERISTA_ENABLE))
             return STATUS_IO_DEVICE_ERROR;
         EristaDisableDelay();
-        if (!EristaWrite(ERISTA_GPU_PMIC, 2, g_erista.saved[2]) ||
-            !EristaWrite(ERISTA_GPU_PMIC, 3, g_erista.saved[3]) ||
-            !EristaWrite(ERISTA_GPU_PMIC, 1, g_erista.saved[1]) ||
-            !EristaWrite(ERISTA_SYSTEM_PMIC, ERISTA_GPIO6, g_erista.saved[4]) ||
+        if (!EristaWrite(ERISTA_GPU_PMIC, 2, g_gpuRail.saved[2]) ||
+            !EristaWrite(ERISTA_GPU_PMIC, 3, g_gpuRail.saved[3]) ||
+            !EristaWrite(ERISTA_GPU_PMIC, 1, g_gpuRail.saved[1]) ||
+            !EristaWrite(ERISTA_SYSTEM_PMIC, ERISTA_GPIO6, g_gpuRail.saved[4]) ||
             !PmicReadRetry(ERISTA_SYSTEM_PMIC, ERISTA_GPIO_ALT, &alternate) ||
             !EristaWrite(ERISTA_SYSTEM_PMIC, ERISTA_GPIO_ALT,
-                (alternate & ~0x40u) | (g_erista.saved[5] & 0x40u)) ||
-            !EristaWrite(ERISTA_GPU_PMIC, 0, g_erista.saved[0]))
+                (alternate & ~0x40u) | (g_gpuRail.saved[5] & 0x40u)) ||
+            !EristaWrite(ERISTA_GPU_PMIC, 0, g_gpuRail.saved[0]))
             return STATUS_IO_DEVICE_ERROR;
     }
-    g_erista.owned = g_erista.changed = g_erista.prepared = g_erista.handoff = FALSE;
     return STATUS_SUCCESS;
-}
-
-static NTSTATUS EristaRailRequest(BRIDGE_REQUEST *r)
-{
-    if (r->reg == BRIDGE_QUERY_ADDRESS && !r->write &&
-        (r->address == 0 || r->address == RAIL_QUERY_MAGIC)) {
-        r->value = ERISTA_GPU_PMIC;
-        if (r->address == RAIL_QUERY_MAGIC) {
-            r->address = RAIL_ACK | (g_erista.owned ? RAIL_CLAIMED : 0) |
-                (g_erista.handoff ? RAIL_HANDOFF : 0) |
-                (EristaIsolated() ? RAIL_ISOLATED : 0);
-            r->write = (g_erista.sequence << 16) | g_erista.token;
-        }
-        return STATUS_SUCCESS;
-    }
-    if (r->reg == RAIL_CLAIM && r->write == 1 && r->value == RAIL_ABI &&
-        r->address && r->address <= 0xffffu) {
-        UCHAR snapshot[6];
-        if (g_erista.owned) return STATUS_DEVICE_BUSY;
-        if (!EristaIsolated()) return STATUS_DEVICE_BUSY;
-        for (ULONG i = 0; i < 4; ++i)
-            if (!PmicReadRetry(ERISTA_GPU_PMIC, (UCHAR)i, &snapshot[i]))
-                return STATUS_IO_DEVICE_ERROR;
-        if (!PmicReadRetry(ERISTA_SYSTEM_PMIC, ERISTA_GPIO6, &snapshot[4]) ||
-            !PmicReadRetry(ERISTA_SYSTEM_PMIC, ERISTA_GPIO_ALT, &snapshot[5]))
-            return STATUS_IO_DEVICE_ERROR;
-        for (ULONG i = 0; i < 6; ++i) g_erista.saved[i] = snapshot[i];
-        g_erista.sequence = (g_erista.sequence + 1) & 0xffffu;
-        if (!g_erista.sequence) g_erista.sequence = 1;
-        if (g_erista.sequence < r->address) g_erista.sequence = r->address;
-        g_erista.token = g_erista.sequence;
-        g_erista.owned = TRUE;
-        g_erista.changed = g_erista.prepared = g_erista.handoff = FALSE;
-        r->address = RAIL_ACK | g_erista.token;
-        return STATUS_SUCCESS;
-    }
-    if (r->reg == RAIL_RELEASE && r->write == 1 && r->address == ERISTA_GPU_PMIC) {
-        if ((r->value >> 16) != g_erista.token) return STATUS_INVALID_DEVICE_STATE;
-        return EristaRestore();
-    }
-    if (r->reg == BRIDGE_REPORT_GPU_STATUS && r->write == 1 &&
-        (r->address & RAIL_HANDOFF_MASK) == RAIL_HANDOFF_MAGIC) {
-        if ((r->value >> 16) != g_erista.token) return STATUS_INVALID_DEVICE_STATE;
-        g_erista.handoff = g_erista.owned && (r->value & RAIL_HANDOFF);
-        return STATUS_SUCCESS;
-    }
-    return STATUS_INVALID_PARAMETER;
 }
 
 static NTSTATUS EristaRawRequest(BRIDGE_REQUEST *r)
@@ -163,7 +91,7 @@ static NTSTATUS EristaRawRequest(BRIDGE_REQUEST *r)
         r->value = value;
         return STATUS_SUCCESS;
     }
-    if (!g_erista.owned || r->reg > 1) return STATUS_ACCESS_DENIED;
+    if (!g_gpuRail.owned || r->reg > 1) return STATUS_ACCESS_DENIED;
     /* Icosa's DT constrains active VOUT to 618750..1150000 uV. */
     if ((r->value & 0x7fu) < 2 || (r->value & 0x7fu) > 87)
         return STATUS_ACCESS_DENIED;
