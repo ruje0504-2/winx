@@ -95,6 +95,9 @@
   DEFINE LITE_GPU_IRQ_FLAGS = -DSWITCH_LITE_GPU_IRQ=1
 !endif
 !ifdef SWITCH_ERISTA_GPU
+  !ifndef SWITCH_WOA
+    !error "SWITCH_ERISTA_GPU requires SWITCH_WOA for the I2C5/SwitchFan power provider"
+  !endif
   !ifndef SWITCH_BOARD_ERISTA
     !error "SWITCH_ERISTA_GPU requires the T210/Icosa board profile"
   !endif

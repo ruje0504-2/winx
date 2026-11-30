@@ -20,4 +20,6 @@
 #define WINX_ODM4_HOAG             0x00020000
 #define WINX_ODM4_AULA             0x00040000
 
+#define WINX_T210_GPU_SPEEDO_REV_BASE 0x7000FB88
+
 #endif

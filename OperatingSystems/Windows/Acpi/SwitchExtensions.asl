@@ -1,3 +1,6 @@
+#if defined(SWITCH_ERISTA_GPU) && defined(SWITCH_BOARD_ICOSA)
+#include "../../../Platforms/Switch/t210/Icosa/Acpi/Windows.asl"
+#endif
 #if defined(SWITCH_LITE_GPU) || defined(SWITCH_LITE_DISPLAY)
 #include "../../../Platforms/Switch/t214/Hoag/Acpi/Windows.asl"
 #endif
@@ -403,7 +406,11 @@
 #endif
             Name (_CRS, ResourceTemplate ()
             {
+#if defined(SWITCH_ERISTA_GPU) && defined(SWITCH_BOARD_ICOSA)
+                I2cSerialBusV2 (0x003C, ControllerInitiated, 400000, AddressingMode7Bit, "\\_SB.I2C5", 0x00, ResourceConsumer, , Shared, )
+#else
                 I2cSerialBusV2 (0x003C, ControllerInitiated, 400000, AddressingMode7Bit, "\\_SB.I2C5", 0x00, ResourceConsumer, , Exclusive, )
+#endif
 #ifdef SWITCH_LITE_POWER_IRQ
                 Memory32Fixed (ReadWrite, 0x7000E400, 4)
                 Interrupt (ResourceConsumer, Level, ActiveHigh, ExclusiveAndWake) { 118 }
@@ -570,6 +577,11 @@
                 Memory32Fixed (ReadWrite, 0x7000A000, 0x00000100)
 #endif
                 I2cSerialBusV2 (0x004C, ControllerInitiated, 100000, AddressingMode7Bit, "\\_SB.I2C1", 0x00, ResourceConsumer, , Exclusive, )
+#if defined(SWITCH_ERISTA_GPU) && defined(SWITCH_BOARD_ICOSA)
+                // MAX77621 GPU and MAX77620 GPIO6; SPB arbitrates the existing I2C5.
+                I2cSerialBusV2 (0x001C, ControllerInitiated, 400000, AddressingMode7Bit, "\\_SB.I2C5", 0x00, ResourceConsumer, , Exclusive, )
+                I2cSerialBusV2 (0x003C, ControllerInitiated, 400000, AddressingMode7Bit, "\\_SB.I2C5", 0x00, ResourceConsumer, , Shared, )
+#endif
 #ifdef SWITCH_LITE_PERFORMANCE
                 // Only the detected phase variant is opened by switchlitefan.
                 I2cSerialBusV2 (0x0031, ControllerInitiated, 400000, AddressingMode7Bit, "\\_SB.I2C5", 0x00, ResourceConsumer, , Exclusive, )

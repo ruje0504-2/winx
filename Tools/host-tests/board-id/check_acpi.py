@@ -77,7 +77,7 @@ def main():
     for flag in ("aula", "aula-reference", "aula-disabled", "icosa", "iowa", "hoag", "hoag-base"):
         parser.add_argument("--" + flag, type=Path, required=True)
     args = parser.parse_args()
-    for board in (args.icosa, args.iowa, args.aula_disabled):
+    for board in (args.iowa, args.aula_disabled):
         section = evaluate(board, ["_HID"])["_HID"]
         require(f"Evaluation of {GPU}._HID failed with status AE_NOT_FOUND" in section,
                 f"Unexpected GPU0 or evaluation error: {board}")
@@ -100,7 +100,17 @@ def main():
             "Lite DSDT differs from its same-options reference build")
     expected = resources[:12*12] + irq(189) + irq(190) + b"\x79\x00"
     require(gpu_resources(args.hoag) == expected, "Unexpected Lite GPU0 resources")
-    print("Icosa, Iowa and opt-out Aula omit GPU0; Lite DSDT and resource layout passed")
+    spare = struct.pack("<BH BII", 0x86, 9, 0, 0x7000fb88, 12)
+    require(gpu_resources(args.icosa) == resources[:12*12] + spare + irq(189) + irq(190) + b"\x79\x00",
+            "Icosa render resources or speedo revision window differ")
+    with tempfile.TemporaryDirectory() as temp:
+        init = Path(temp) / "icosa-fields.txt"
+        for hidrev, odm4, expected in [(0x2110,4,15),(0x12111,0xf8,0),(0x2110,0xfc,15),
+                (0x2120,4,0),(0x2110,0x10004,0),(0x2110,0x104,0),(0x2110,0,0)]:
+            init.write_text(f"{GPU}.HREV {hidrev:#x}\n{GPU}.ODM4 {odm4:#x}\n")
+            require(integers(evaluate(args.icosa,["_STA"],init)["_STA"]) == [expected],
+                    "Icosa presence check differs")
+    print("Icosa render/calibration resources and identity; unchanged Lite DSDT passed")
 
 
 if __name__ == "__main__":

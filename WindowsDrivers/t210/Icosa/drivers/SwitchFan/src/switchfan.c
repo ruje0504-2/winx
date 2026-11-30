@@ -58,6 +58,9 @@ typedef struct _SWFAN_DEVICE {
     ULONG PwmLength;
     LARGE_INTEGER SensorId;
     WDFIOTARGET Sensor;
+    LARGE_INTEGER GpuPmicId, SystemPmicId;
+    WDFIOTARGET GpuPmic, SystemPmic;
+    ULONG ConnectionCount;
     WDFTIMER Timer;
     volatile BOOLEAN Stopping;
     ULONG Duty;
@@ -113,6 +116,7 @@ static NTSTATUS SwFanOpenTarget(WDFDEVICE Device, LARGE_INTEGER Id, WDFIOTARGET 
         return Status;
     }
     WDF_IO_TARGET_OPEN_PARAMS_INIT_OPEN_BY_NAME(&Open, &Path, GENERIC_READ | GENERIC_WRITE);
+    Open.ShareAccess = FILE_SHARE_READ | FILE_SHARE_WRITE;
     Status = WdfIoTargetOpen(*Target, &Open);
     if (!NT_SUCCESS(Status)) {
         WdfObjectDelete(*Target);
@@ -145,6 +149,8 @@ static NTSTATUS SwFanReadReg(WDFIOTARGET Target, UCHAR Register, PUCHAR Value)
     }
     return Status;
 }
+
+#include "erista_spb.h"
 
 /* ------------------------------------------------------------------- fan */
 
@@ -258,7 +264,9 @@ VOID SwFanEvtIoDeviceControl(WDFQUEUE Queue, WDFREQUEST Request, size_t OutLengt
     UNREFERENCED_PARAMETER(InLength);
 
     WdfWaitLockAcquire(Dev->BacklightLock, NULL);
-    if (Code == IOCTL_SWBL_GET) {
+    if (Code == BRIDGE_IOCTL) {
+        Status = SwFanGpuRequest(Dev, Request, &Info);
+    } else if (Code == IOCTL_SWBL_GET) {
         SWBL_STATUS *Out;
         Status = WdfRequestRetrieveOutputBuffer(Request, sizeof(*Out), (PVOID *)&Out, NULL);
         if (NT_SUCCESS(Status)) {
@@ -288,7 +296,7 @@ NTSTATUS SwFanEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIS
 {
     PSWFAN_DEVICE Dev = SwFanGetDevice(Device);
     ULONG Count = WdfCmResourceListGetCount(Translated), Index;
-    BOOLEAN HaveSensor = FALSE;
+    Dev->ConnectionCount = 0;
     UNREFERENCED_PARAMETER(Raw);
 
     for (Index = 0; Index < Count; ++Index) {
@@ -306,15 +314,20 @@ NTSTATUS SwFanEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIS
                 return STATUS_INSUFFICIENT_RESOURCES;
             }
             Dev->PwmLength = Desc->u.Memory.Length;
-        } else if (Desc->Type == CmResourceTypeConnection && !HaveSensor &&
+        } else if (Desc->Type == CmResourceTypeConnection &&
                    Desc->u.Connection.Class == CM_RESOURCE_CONNECTION_CLASS_SERIAL &&
                    Desc->u.Connection.Type == CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C) {
-            Dev->SensorId.LowPart = Desc->u.Connection.IdLowPart;
-            Dev->SensorId.HighPart = (LONG)Desc->u.Connection.IdHighPart;
-            HaveSensor = TRUE;
+            LARGE_INTEGER Id;
+            Id.LowPart = Desc->u.Connection.IdLowPart;
+            Id.HighPart = (LONG)Desc->u.Connection.IdHighPart;
+            if (Dev->ConnectionCount == 0) Dev->SensorId = Id;
+            else if (Dev->ConnectionCount == 1) Dev->GpuPmicId = Id;
+            else if (Dev->ConnectionCount == 2) Dev->SystemPmicId = Id;
+            else return STATUS_DEVICE_CONFIGURATION_ERROR;
+            ++Dev->ConnectionCount;
         }
     }
-    if (Dev->Pwm == NULL || !HaveSensor) {
+    if (Dev->Pwm == NULL || (Dev->ConnectionCount != 1 && Dev->ConnectionCount != 3)) {
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
     SwFanTrace(L"CsrAtStart", READ_REGISTER_ULONG((PULONG)(Dev->Pwm + PWM_CSR_1)));
@@ -325,6 +338,15 @@ NTSTATUS SwFanEvtReleaseHardware(WDFDEVICE Device, WDFCMRESLIST Translated)
 {
     PSWFAN_DEVICE Dev = SwFanGetDevice(Device);
     UNREFERENCED_PARAMETER(Translated);
+    WdfWaitLockAcquire(Dev->BacklightLock, NULL);
+    g_EristaDevice = Dev;
+    NTSTATUS status = EristaRestore();
+    if (!NT_SUCCESS(status)) { WdfWaitLockRelease(Dev->BacklightLock); return status; }
+    if (Dev->GpuPmic) { WdfObjectDelete(Dev->GpuPmic); Dev->GpuPmic = NULL; }
+    if (Dev->SystemPmic) { WdfObjectDelete(Dev->SystemPmic); Dev->SystemPmic = NULL; }
+    if (Dev->Sensor) { WdfObjectDelete(Dev->Sensor); Dev->Sensor = NULL; }
+    g_EristaDevice = NULL;
+    WdfWaitLockRelease(Dev->BacklightLock);
     if (Dev->Pwm != NULL) {
         SwFanSetDuty(Dev, 76);      /* leave the UEFI default running when the driver goes away */
         MmUnmapIoSpace((PVOID)Dev->Pwm, Dev->PwmLength);
@@ -363,6 +385,11 @@ NTSTATUS SwFanEvtSelfManagedIoInit(WDFDEVICE Device)
     if (!NT_SUCCESS(Status)) {
         SwFanSetDuty(Dev, FAILSAFE_DUTY);
         return Status;
+    }
+    if (Dev->ConnectionCount == 3) {
+        Status = SwFanOpenTarget(Device, Dev->GpuPmicId, &Dev->GpuPmic);
+        if (NT_SUCCESS(Status)) Status = SwFanOpenTarget(Device, Dev->SystemPmicId, &Dev->SystemPmic);
+        if (!NT_SUCCESS(Status)) return Status;
     }
     Dev->Duty = 76;                 /* what UEFI R366+ set */
     if (Dev->Timer == NULL) {
@@ -416,6 +443,8 @@ NTSTATUS SwFanEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
 
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&Pnp);
     Pnp.EvtDevicePrepareHardware = SwFanEvtPrepareHardware;
+    Pnp.EvtDeviceQueryStop = SwFanGpuQueryStop;
+    Pnp.EvtDeviceQueryRemove = SwFanGpuQueryStop;
     Pnp.EvtDeviceReleaseHardware = SwFanEvtReleaseHardware;
     Pnp.EvtDeviceSelfManagedIoInit = SwFanEvtSelfManagedIoInit;
     Pnp.EvtDeviceSelfManagedIoCleanup = SwFanEvtSelfManagedIoCleanup;
@@ -454,7 +483,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
         RtlCopyMemory(&SwFanParamsPath[RegistryPath->Length / sizeof(WCHAR)], L"\\Parameters", sizeof(L"\\Parameters"));
         (VOID)RtlCreateRegistryKey(RTL_REGISTRY_ABSOLUTE, SwFanParamsPath);
     }
-    SwFanTrace(L"DriverVersion", 2);
+    SwFanTrace(L"DriverVersion", 3);
     WDF_DRIVER_CONFIG_INIT(&Config, SwFanEvtDeviceAdd);
     return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &Config, WDF_NO_HANDLE);
 }
