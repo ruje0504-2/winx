@@ -18,6 +18,7 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Protocol/ShellParameters.h>
 #include "../../Library/PlatformBootManagerLib/GpuHandoff.h"
+#include "../../Platforms/Switch/SwitchBoardDetect.h"
 
 STATIC UINT32 AppRead32 (VOID *Context, UINT32 Address)
 {
@@ -76,18 +77,21 @@ UefiMain (
 {
   CONST struct gpu_handoff_io  Io = { NULL, AppRead32, AppWrite32, AppDelay };
   struct gpu_handoff_report    Report;
-  UINT32                       Hid = MmioRead32 (GH_APB_MISC_HIDREV);
-  UINT32                       Expected = Hid & GH_HIDREV_MASK;
+  WINX_SWITCH_BOARD_INFO       Board = WinxSwitchDetectBoard ();
+  UINT32                      Expected = Board.HidRev & GH_HIDREV_MASK;
 
   (VOID)SystemTable;
-  Print (L"GpuHandoff: HIDREV %08x (%s)\r\n", Hid,
-         Expected == GH_HIDREV_T210 ? L"T210 / Erista" :
-         Expected == GH_HIDREV_T210B01 ? L"T210B01 / Lite, OLED" : L"unknown SoC");
-  if (Expected != GH_HIDREV_T210 && Expected != GH_HIDREV_T210B01) {
-    return EFI_SUCCESS;   /* unknown chip: read nothing else, write nothing */
+  Print (L"GpuHandoff: %s, HIDREV %08x, ODM4 %08x\r\n",
+         WinxSwitchBoardName (Board.Board), Board.HidRev, Board.Odm4);
+  if (Board.Board == WinxSwitchBoardUnknown || !WinxSwitchBuildMatchesBoard (Board.Board)) {
+    return EFI_UNSUPPORTED;
   }
   PrintState (L"before");
   if (HasArgument (ImageHandle, L"-fix")) {
+    if (Board.Board == WinxSwitchBoardIowa) {
+      Print (L"Iowa GPU hand-off: observation only.\r\n");
+      return EFI_UNSUPPORTED;
+    }
     enum gpu_handoff_result  Result = gpu_handoff_prepare (&Io, Expected, &Report);
     Print (L"gpu_handoff_prepare = %u (0 cold, 1 restored, 2 bad arg, 3 wrong SoC, 4 bus error, 5 MC drain timeout, 6 not isolated)\r\n",
            (UINT32)Result);

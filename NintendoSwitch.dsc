@@ -882,6 +882,10 @@
       gEfiShellPkgTokenSpaceGuid.PcdShellLibAutoInitialize|FALSE
   }
 !endif
+!ifdef SWITCH_BOARD_MARIKO
+  # The Iowa shell inventory is read-only; normal boot does not acquire its GPU.
+  NintendoSwitchPkg/Drivers/GpuHandoffApp/GpuHandoffApp.inf
+!endif
 !ifdef SWITCH_ERISTA_GPU
   # GM20B hand-off check/restore tool for the UEFI Shell (not in the FDF; copy GpuHandoff.efi to the SD card).
   NintendoSwitchPkg/Drivers/GpuHandoffApp/GpuHandoffApp.inf

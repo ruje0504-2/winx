@@ -23,6 +23,7 @@
 #include <Library/UefiLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include "GpuHandoff.h"
+#include "../../Platforms/Switch/SwitchBoardDetect.h"
 
 #if defined(SWITCH_ERISTA_GPU)
 #define WINX_GPU_HIDREV   GH_HIDREV_T210
@@ -88,6 +89,11 @@ GpuHandoffOnExitBootServices (IN EFI_EVENT Event, IN VOID *Context)
 VOID
 PlatformGpuHandoffBeforeBoot (VOID)
 {
+  WINX_SWITCH_BOARD_INFO Board = WinxSwitchDetectBoard ();
+  if (Board.Board == WinxSwitchBoardUnknown || !WinxSwitchBuildMatchesBoard (Board.Board)) {
+    Print (L"GPU hand-off: board profile mismatch (%s)\r\n", WinxSwitchBoardName (Board.Board));
+    return;
+  }
   mGpuHandoffLast = gpu_handoff_prepare (&mGpuHandoffIo, WINX_GPU_HIDREV, &mGpuHandoffReport);
   Print (L"GPU hand-off (%s): %s\r\n", WINX_GPU_BOARD, GpuHandoffText (mGpuHandoffLast));
   Print (L"  RESET_X %08x -> %08x  CLAMP %08x -> %08x  CLOCK_X %08x -> %08x\r\n",

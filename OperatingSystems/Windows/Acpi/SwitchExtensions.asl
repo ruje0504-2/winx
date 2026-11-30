@@ -1,6 +1,9 @@
 #if defined(SWITCH_LITE_GPU) || defined(SWITCH_LITE_DISPLAY)
 #include "../../../Platforms/Switch/t214/Hoag/Acpi/Windows.asl"
 #endif
+#if defined(SWITCH_OLED_GPU) && defined(SWITCH_BOARD_AULA)
+#include "../../../Platforms/Switch/t214/Aula/Acpi/Windows.asl"
+#endif
 #if defined(SWITCH_ACPI_SWOA_ENABLE) || defined(SWITCH_LITE_TOUCH)
         // ---- Windows-for-Switch (hayato41200) SWOA devices -------------------------------
         // ACPI\SWOA0101..0801: GPIO, I2C, battery/USB-C, fan/backlight, touch, power
