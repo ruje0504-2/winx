@@ -348,20 +348,24 @@ NTSTATUS SwFanEvtReleaseHardware(WDFDEVICE Device, WDFCMRESLIST Translated)
     UNREFERENCED_PARAMETER(Translated);
     NTSTATUS status = SwFanEvtSuspend(Device);
     if (!NT_SUCCESS(status)) return status;
+    if(Dev->DisplayCallback){
+        (VOID)PoUnregisterPowerSettingCallback(Dev->DisplayCallback);Dev->DisplayCallback=NULL;
+    }
     WdfWaitLockAcquire(Dev->BacklightLock, NULL);
     g_EristaDevice = Dev;
-    status = SwGpuReleaseOwned();
+    status = SwDpReleaseOwned();
+    if(NT_SUCCESS(status))status = SwGpuReleaseOwned();
     if (!NT_SUCCESS(status)) { WdfWaitLockRelease(Dev->BacklightLock); return status; }
     if (Dev->GpuPmic) { WdfObjectDelete(Dev->GpuPmic); Dev->GpuPmic = NULL; }
     if (Dev->SystemPmic) { WdfObjectDelete(Dev->SystemPmic); Dev->SystemPmic = NULL; }
     if (Dev->Sensor) { WdfObjectDelete(Dev->Sensor); Dev->Sensor = NULL; }
     g_EristaDevice = NULL;
-    WdfWaitLockRelease(Dev->BacklightLock);
     if (Dev->Pwm != NULL) {
         SwFanSetDuty(Dev, 76);      /* leave the UEFI default running when the driver goes away */
         MmUnmapIoSpace((PVOID)Dev->Pwm, Dev->PwmLength);
         Dev->Pwm = NULL;
     }
+    WdfWaitLockRelease(Dev->BacklightLock);
     return STATUS_SUCCESS;
 }
 
@@ -426,7 +430,8 @@ NTSTATUS SwFanEvtSuspend(WDFDEVICE Device)
     PSWFAN_DEVICE Dev = SwFanGetDevice(Device);
     WdfWaitLockAcquire(Dev->BacklightLock, NULL);
     g_EristaDevice = Dev;
-    NTSTATUS status = SwGpuReleaseOwned();
+    NTSTATUS status = SwDpReleaseOwned();
+    if(NT_SUCCESS(status))status = SwGpuReleaseOwned();
     if (NT_SUCCESS(status)) Dev->Stopping = TRUE;
     WdfWaitLockRelease(Dev->BacklightLock);
     if (!NT_SUCCESS(status)) return status;
@@ -438,7 +443,23 @@ NTSTATUS SwFanEvtSuspend(WDFDEVICE Device)
 NTSTATUS SwFanEvtRestart(WDFDEVICE Device)
 {
     PSWFAN_DEVICE Dev = SwFanGetDevice(Device);
-    if (!Dev->Sensor || !Dev->Pwm || !Dev->Timer) return STATUS_DEVICE_NOT_READY;
+    if(!Dev->Pwm||!Dev->Timer)return STATUS_DEVICE_NOT_READY;
+    NTSTATUS Status=Dev->Sensor?STATUS_SUCCESS:SwFanOpenTarget(Device,Dev->SensorId,&Dev->Sensor);
+    if(!NT_SUCCESS(Status))return Status;
+    if(Dev->ConnectionCount==3){
+        if(!Dev->GpuPmic)Status=SwFanOpenTarget(Device,Dev->GpuPmicId,&Dev->GpuPmic);
+        if(NT_SUCCESS(Status)&&!Dev->SystemPmic)Status=SwFanOpenTarget(Device,Dev->SystemPmicId,&Dev->SystemPmic);
+        if(!NT_SUCCESS(Status))return Status;
+    }
+    WdfWaitLockAcquire(Dev->BacklightLock,NULL);
+    (VOID)SwFanApplyBacklight(Dev);
+    WdfWaitLockRelease(Dev->BacklightLock);
+    if(!Dev->DisplayCallback){
+        Status=PoRegisterPowerSettingCallback(WdfDeviceWdmGetDeviceObject(Device),&SwFanDisplayStateGuid,
+            SwFanDisplayStateCallback,Dev,&Dev->DisplayCallback);
+        SwFanTrace(L"DisplayCallbackStatus",(ULONG)Status);
+        if(!NT_SUCCESS(Status))Dev->DisplayCallback=NULL;
+    }
     WdfWaitLockAcquire(Dev->BacklightLock, NULL);
     Dev->Thermal = (SW_THERMAL_POLICY){0};
     Dev->Failures = 0;
@@ -517,7 +538,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
         RtlCopyMemory(&SwFanParamsPath[RegistryPath->Length / sizeof(WCHAR)], L"\\Parameters", sizeof(L"\\Parameters"));
         (VOID)RtlCreateRegistryKey(RTL_REGISTRY_ABSOLUTE, SwFanParamsPath);
     }
-    SwFanTrace(L"DriverVersion", 3);
+    SwFanTrace(L"DriverVersion", 4);
     WDF_DRIVER_CONFIG_INIT(&Config, SwFanEvtDeviceAdd);
     return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &Config, WDF_NO_HANDLE);
 }

@@ -13,6 +13,8 @@ shim=r'''
 typedef uint8_t UCHAR;
 typedef uint32_t ULONG;
 typedef uint64_t ULONGLONG;
+typedef int64_t LONGLONG;
+typedef void *WDFIOTARGET;
 typedef uintptr_t ULONG_PTR;
 typedef int32_t NTSTATUS;
 typedef bool BOOLEAN;
@@ -35,6 +37,7 @@ typedef struct {int64_t QuadPart;} LARGE_INTEGER,PHYSICAL_ADDRESS;
 #define STATUS_NOT_SUPPORTED (-7)
 #define STATUS_DEVICE_PROTOCOL_ERROR (-8)
 #define STATUS_DEVICE_DATA_ERROR (-9)
+#define STATUS_DEVICE_CONFIGURATION_ERROR (-10)
 #define WDF_REQUEST_SEND_OPTION_TIMEOUT 1
 #define WDF_REL_TIMEOUT_IN_MS(v) (v)
 #define TMP451_REMOTE 1
@@ -44,13 +47,15 @@ static UCHAR regs[256],temperature=42;
 static int fail_read=-1,fail_write=-1;
 static ULONG writes;
 static bool locked,short_write,user_mode,forbid_disable;
-typedef struct { void *Pmic,*Sensor,*BacklightLock;bool Stopping,IsLite,CpuConfigured;struct {ULONG PmicAddress;} Config;} DEV,*PSWFAN_DEVICE,*WDFDEVICE;
+typedef struct { void *Pmic,*Sensor,*BacklightLock;bool Stopping,IsLite,CpuConfigured;struct {ULONG PmicAddress;} Config;void *SystemPmic;ULONG DpBoard;} DEV,*PSWFAN_DEVICE,*WDFDEVICE;
 typedef struct {void *buffer;size_t bytes;} REQUEST,*WDFREQUEST;
 typedef struct {void *buffer;size_t size;} WDF_MEMORY_DESCRIPTOR;
 typedef struct {int Timeout;} WDF_REQUEST_SEND_OPTIONS;
 #define WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(m,b,n) (*(m)=(WDF_MEMORY_DESCRIPTOR){b,n})
 #define WDF_REQUEST_SEND_OPTIONS_INIT(o,f) ((void)(o),(void)(f))
 static DEV dev={(void*)1,(void*)2,(void*)3};
+static void KeDelayExecutionThread(int mode,BOOLEAN alert,LARGE_INTEGER *t){(void)mode;(void)alert;(void)t;assert(false); /* DP exercised by Common test-dp-rail.c */}
+
 static volatile ULONG *MmMapIoSpace(PHYSICAL_ADDRESS a,ULONG n,int cache) {
  assert(n==4&&!cache);
  switch(a.QuadPart) {case 0x70000804:return &hidrev;case 0x7000f9d8:return &odm4;

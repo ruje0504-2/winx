@@ -43,6 +43,7 @@ static BOOLEAN PmicWriteRetry(UCHAR address, UCHAR reg, UCHAR value)
 }
 
 #include "erista_gpu.h"
+#include "../../../../../Common/SwitchFan/dp_rail.h"
 
 static NTSTATUS EristaRequest(PSWFAN_DEVICE dev, BRIDGE_REQUEST *r)
 {
@@ -54,6 +55,8 @@ static NTSTATUS EristaRequest(PSWFAN_DEVICE dev, BRIDGE_REQUEST *r)
         !BridgeReadWord(0x7000f9d8ULL, &odm4)) return STATUS_DEVICE_NOT_READY;
     if ((hidrev & 0xfff0u) != 0x2110u || (odm4 & 0xf0104u) != 4u)
         return STATUS_NOT_SUPPORTED;
+    if(r->reg>=DP_RAIL_QUERY&&r->reg<=DP_RAIL_RELEASE)
+        return SwDpRailRequest(dev->SystemPmic,0,r);
     if (r->reg == BRIDGE_QUERY_ADDRESS || r->reg == RAIL_CLAIM || r->reg == RAIL_RELEASE ||
         (r->reg == BRIDGE_REPORT_GPU_STATUS && (r->address & RAIL_HANDOFF_MASK) == RAIL_HANDOFF_MAGIC))
         return SwGpuRailRequest(r, ERISTA_GPU_PMIC);
@@ -103,7 +106,7 @@ static NTSTATUS SwFanGpuQueryStop(WDFDEVICE device)
     PSWFAN_DEVICE dev = SwFanGetDevice(device);
     NTSTATUS status;
     WdfWaitLockAcquire(dev->BacklightLock, NULL);
-    status = g_gpuRail.owned ? STATUS_DEVICE_BUSY : STATUS_SUCCESS;
+    status = (g_gpuRail.owned || g_dpRail.owned) ? STATUS_DEVICE_BUSY : STATUS_SUCCESS;
     WdfWaitLockRelease(dev->BacklightLock);
     return status;
 }

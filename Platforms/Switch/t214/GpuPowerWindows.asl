@@ -33,6 +33,9 @@
                 I2cSerialBusV2 (0x4C, ControllerInitiated, 100000, AddressingMode7Bit, "\\_SB.I2C1", 0, ResourceConsumer, , Exclusive, )
                 I2cSerialBusV2 (0x31, ControllerInitiated, 400000, AddressingMode7Bit, "\\_SB.I2C5", 0, ResourceConsumer, , Exclusive, )
                 I2cSerialBusV2 (0x33, ControllerInitiated, 400000, AddressingMode7Bit, "\\_SB.I2C5", 0, ResourceConsumer, , Exclusive, )
+#ifdef SWITCH_DOCK_DISPLAY
+                I2cSerialBusV2 (0x3C, ControllerInitiated, 400000, AddressingMode7Bit, "\\_SB.I2C5", 0, ResourceConsumer, , Shared, )
+#endif
             })
             Method (_STA, 0, NotSerialized) { Return (\_SB.GPU0._STA ()) }
         }

@@ -66,6 +66,9 @@ typedef struct _SWFAN_DEVICE {
     ULONG Duty;
     ULONG Failures;
 #ifdef SWITCH_B01_GPU
+    LARGE_INTEGER SystemPmicId;
+    WDFIOTARGET SystemPmic;
+    ULONG DpBoard;
     SW_THERMAL_POLICY Thermal;
 #endif
     ULONG LastTemp;
@@ -121,6 +124,11 @@ static NTSTATUS SwFanOpenTarget(WDFDEVICE Device, LARGE_INTEGER Id, WDFIOTARGET 
         return Status;
     }
     WDF_IO_TARGET_OPEN_PARAMS_INIT_OPEN_BY_NAME(&Open, &Path, GENERIC_READ | GENERIC_WRITE);
+#ifdef SWITCH_B01_GPU
+    PSWFAN_DEVICE Owner=SwFanGetDevice(Device);
+    if(Owner->ConnectionCount==4&&Id.QuadPart==Owner->SystemPmicId.QuadPart)
+        Open.ShareAccess=FILE_SHARE_READ|FILE_SHARE_WRITE;
+#endif
     Status = WdfIoTargetOpen(*Target, &Open);
     if (!NT_SUCCESS(Status)) {
         WdfObjectDelete(*Target);
@@ -462,6 +470,10 @@ NTSTATUS SwFanEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIS
             Id.HighPart = (LONG)Desc->u.Connection.IdHighPart;
             if (Dev->ConnectionCount == 0) { Dev->SensorId = Id; HaveSensor = TRUE; }
             else if (Dev->ConnectionCount <= 2) Dev->PmicIds[Dev->ConnectionCount - 1] = Id;
+#ifdef SWITCH_B01_GPU
+            else if(Dev->ConnectionCount==3)Dev->SystemPmicId=Id;
+            else return STATUS_DEVICE_CONFIGURATION_ERROR;
+#endif
             ++Dev->ConnectionCount;
         }
     }
@@ -469,7 +481,7 @@ NTSTATUS SwFanEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIS
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
 #ifdef SWITCH_B01_GPU
-    if(Dev->ConnectionCount!=3)return STATUS_DEVICE_CONFIGURATION_ERROR;
+    if(Dev->ConnectionCount!=3&&Dev->ConnectionCount!=4)return STATUS_DEVICE_CONFIGURATION_ERROR;
 #else
     if (!Dev->IsLite) Dev->BacklightPwm = Dev->Pwm;
 #endif
@@ -495,7 +507,7 @@ NTSTATUS SwFanEvtReleaseHardware(WDFDEVICE Device, WDFCMRESLIST Translated)
     PSWFAN_DEVICE Dev = SwFanGetDevice(Device);
     UNREFERENCED_PARAMETER(Translated);
 #ifdef SWITCH_B01_GPU
-    NTSTATUS RailStatus=SwB01Release(Device);
+    NTSTATUS RailStatus=SwFanEvtSuspend(Device);
     if(!NT_SUCCESS(RailStatus))return RailStatus;
 #endif
     /* Power notifications run outside the WDF queue: drain them before unmap. */
@@ -515,11 +527,22 @@ NTSTATUS SwFanEvtReleaseHardware(WDFDEVICE Device, WDFCMRESLIST Translated)
     Dev->BacklightReady = FALSE;
     WdfWaitLockRelease(Dev->BacklightLock);
     if (Dev->Pwm != NULL) {
+#ifndef SWITCH_B01_GPU
         (VOID)SwFanEvtSuspend(Device); /* stop polling before removing the PWM mapping */
+#endif
         MmUnmapIoSpace((PVOID)Dev->Pwm, Dev->PwmLength);
         Dev->Pwm = NULL;
     }
     if (Dev->Car != NULL) { MmUnmapIoSpace((PVOID)Dev->Car, 0x100); Dev->Car = NULL; }
+#ifdef SWITCH_B01_GPU
+    WdfWaitLockAcquire(Dev->BacklightLock,NULL);
+    WDFIOTARGET *Targets[]={&Dev->Pmic,&Dev->SystemPmic,&Dev->Sensor};
+    for(ULONG I=0;I<RTL_NUMBER_OF(Targets);++I)if(*Targets[I]){
+        WdfIoTargetClose(*Targets[I]);WdfObjectDelete(*Targets[I]);*Targets[I]=NULL;
+    }
+    g_B01Device=NULL;
+    WdfWaitLockRelease(Dev->BacklightLock);
+#endif
     return STATUS_SUCCESS;
 }
 
@@ -605,7 +628,9 @@ NTSTATUS SwFanEvtRestart(WDFDEVICE Device)
 {
     PSWFAN_DEVICE Dev = SwFanGetDevice(Device);
 #ifdef SWITCH_B01_GPU
-    NTSTATUS Status = SwFanConfigureSensor(Dev->Sensor);
+    if(!Dev->Pwm||!Dev->Timer)return STATUS_DEVICE_NOT_READY;
+    NTSTATUS Status=Dev->Sensor?STATUS_SUCCESS:SwFanOpenTarget(Device,Dev->SensorId,&Dev->Sensor);
+    if(NT_SUCCESS(Status))Status=SwFanConfigureSensor(Dev->Sensor);
 #else
     NTSTATUS Status = Dev->IsLite ? SwFanConfigureSensor(Dev->Sensor) : STATUS_SUCCESS;
 #endif
@@ -620,6 +645,10 @@ NTSTATUS SwFanEvtRestart(WDFDEVICE Device)
         LARGE_INTEGER Id=Dev->PmicIds[Dev->Config.PmicAddress==0x31?0:1];
         Status=SwFanOpenTarget(Device,Id,&Dev->Pmic);
         if(!NT_SUCCESS(Status))return Status;
+    }
+    if(Dev->ConnectionCount==4&&!Dev->SystemPmic) {
+        NTSTATUS DpStatus=SwFanOpenTarget(Device,Dev->SystemPmicId,&Dev->SystemPmic);
+        SwFanTrace(L"DpPmicOpenStatus",(ULONG)DpStatus);
     }
     Dev->Thermal = (SW_THERMAL_POLICY){0};
 #else
@@ -640,6 +669,9 @@ VOID SwFanEvtSelfManagedIoCleanup(WDFDEVICE Device)
     (VOID)SwFanEvtSuspend(Device);
 #endif
     if (Dev->Pmic != NULL) { WdfObjectDelete(Dev->Pmic); Dev->Pmic = NULL; }
+#ifdef SWITCH_B01_GPU
+    if(Dev->SystemPmic){WdfObjectDelete(Dev->SystemPmic);Dev->SystemPmic=NULL;}
+#endif
     Dev->CpuConfigured = FALSE;
     if (Dev->DisplayCallback != NULL) {
         (VOID)PoUnregisterPowerSettingCallback(Dev->DisplayCallback);
@@ -717,7 +749,11 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
         RtlCopyMemory(&SwFanParamsPath[RegistryPath->Length / sizeof(WCHAR)], L"\\Parameters", sizeof(L"\\Parameters"));
         (VOID)RtlCreateRegistryKey(RTL_REGISTRY_ABSOLUTE, SwFanParamsPath);
     }
+#ifdef SWITCH_B01_GPU
+    SwFanTrace(L"DriverVersion", 2);
+#else
     SwFanTrace(L"DriverVersion", 11);
+#endif
     WDF_DRIVER_CONFIG_INIT(&Config, SwFanEvtDeviceAdd);
     return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &Config, WDF_NO_HANDLE);
 }

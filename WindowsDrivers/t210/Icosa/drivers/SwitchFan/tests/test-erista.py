@@ -38,6 +38,8 @@ typedef struct {int64_t QuadPart;} PHYSICAL_ADDRESS, LARGE_INTEGER;
 #define BRIDGE_QUERY_ADDRESS 0x100u
 #define BRIDGE_REPORT_GPU_STATUS 0x107u
 #define TMP451_REMOTE 1
+#define DP_RAIL_QUERY 0x110u
+#define DP_RAIL_RELEASE 0x113u
 static ULONG hidrev=0x2110, odm4=4, reset=0x1000000, clamp=1, pllp=0x48000000;
 static UCHAR pmic[256], system_pmic[256];
 static ULONG writes, delays;
@@ -76,6 +78,9 @@ static NTSTATUS SwFanReadReg(void *target,UCHAR r,UCHAR *v) {
     assert(target && r==1);*v=(UCHAR)sensor;return sensor<0?STATUS_IO_DEVICE_ERROR:STATUS_SUCCESS;
 }
 static void SwFanTrace(const void *n,ULONG v) {(void)n;(void)v;}
+/* This fixture retains GPU-only controls. The real common DP owner is
+ * executed separately by tests/test-dp-rail.c and target-built in this provider. */
+static NTSTATUS SwDpRailRequest(void *target,ULONG b,BRIDGE_REQUEST *r){(void)target;(void)b;(void)r;return STATUS_NOT_SUPPORTED;}
 '''
 tests = r'''
 static DEVICE dev={(void*)1,(void*)2,(void*)3,FALSE};
