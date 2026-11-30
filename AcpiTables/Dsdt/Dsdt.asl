@@ -369,7 +369,11 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
                 Memory32Fixed (ReadWrite, 0x7009F5A0, 4)
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 72 }
             })
+#ifdef SWITCH_B01_USB
             Method (_STA, 0) { Return (\_SB.XHC0._STA ()) }
+#else
+            Method (_STA, 0) { Return (\_SB.XHC0.XSTA) }
+#endif
         }
 #endif
 #endif
