@@ -1,6 +1,5 @@
 // Aula GPU0 resources are from the board contributor's b518089 DSDT.
 // The POST and Display A ranges belong to this firmware handoff.
-#include "../../../SwitchBoardRegisters.h"
         Device (GPU0)
         {
             Name (_HID, T214_GPU_ACPI_ID)
