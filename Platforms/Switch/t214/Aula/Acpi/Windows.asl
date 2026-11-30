@@ -12,6 +12,10 @@
                 Memory32Fixed (ReadWrite, T214_GPU_LIC_BASE, T214_GPU_LIC_SIZE)
                 Memory32Fixed (ReadWrite, 0xF5A00000, 0x00384000)
                 Memory32Fixed (ReadWrite, 0x54200000, 0x00004000)
+                // DCS brightness belongs to the display KMD. DSIA span is
+                // from Tegra210's SoC DTS; ODM4 verifies actual Aula at start.
+                Memory32Fixed (ReadWrite, 0x54300000, 0x00040000)
+                Memory32Fixed (ReadOnly, 0x7000F9D8, 4)
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { T214_GPU_STALL_GSI }
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { T214_GPU_NONSTALL_GSI }
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 105 }
