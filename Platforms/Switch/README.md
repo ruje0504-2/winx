@@ -26,8 +26,10 @@ The firmware reads the cached HIDREV register first and then the OEM ODM4 word o
 | Hekate profile | GPU preparation in the local build |
 | --- | --- |
 | Icosa | The existing `SWITCH_ERISTA_GPU` builds the firmware isolation helper. Windows GPU resources and a T210 regulator backend still require board-specific work. |
-| Iowa | `SWITCH_BOARD_MARIKO` builds a stand-alone `GpuHandoff.efi` for read-only inventory. Normal boot leaves the GPU to its existing owner. |
+| Iowa | `SWITCH_BOARD_MARIKO` builds the stand-alone `GpuHandoff.efi`. Adding `SWITCH_IOWA_GPU` publishes the existing B01 render resources and two GPU interrupts, with an Iowa-only presence check. The Windows board provider supplies power access. |
 | Hoag | The Lite IRQ profile retains its existing GPU0 resources and FAN0 dependency. The deployed Windows display ACPI table is a separate component. |
 | Aula | `SWITCH_BOARD_OLED` with `SWITCH_OLED_GPU` selects the GPU0 resource list from Tsunami714!'s b518089 firmware. The compiled presence method checks for T210B01 and the Aula hardware type. Power-provider integration and panel bring-up require an Aula device. |
 
 The stand-alone EFI shell app reports the board before reading its isolation state. The board gates can be tested with `EDK2_ROOT=/path/to/edk2 sh Tools/host-tests/board-id/run.sh`. The compiled DSDTs and a known Aula reference can be checked with ACPICA using the arguments shown by `python3 Tools/host-tests/board-id/check_acpi.py --help`. These tests use simulated register values.
+
+The optional shell command `GpuHandoff.efi -pmic` reads regulator state after checking the detected board and the existing I2C5 clock/reset state. Icosa reads MAX77621 at 0x1c and MAX77620 GPIO6. On B01, the cached ODM28 phase bit selects 0x31 or 0x33 before reading MAX77812 EN_CTRL and M1_VOUT. A missing clock or failed read returns an EFI error. The output contains raw register values for later comparison with that board's hand-off and Windows owner. [Hekate regulator selection](https://github.com/CTCaer/hekate/blob/8e1392df4569ac501a115867056b13c361429e9e/bdk/power/max7762x.c) · [Icosa regulator and enable GPIO](https://github.com/CTCaer/switch-l4t-platform-t210-nx/blob/cf785c4c176499b301170d79fe57b77f365b73cd/kernel-dts/nx-platforms/tegra210-odin-pmic.dtsi#L54)
