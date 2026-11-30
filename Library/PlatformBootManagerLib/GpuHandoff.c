@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* EDK II side of the GM20B hand-off (Erista / Lite / OLED).
+/* EDK II side of the GM20B hand-off (Erista / Iowa / Lite / OLED).
  *
  * PlatformGpuHandoffBeforeBoot () is called right before Windows Boot Manager
  * is started. It makes sure the GPU is in reset and clamped (see GpuHandoff.h),
@@ -13,9 +13,9 @@
  * instead of the machine hanging in firmware).
  *
  * Built only with -DSWITCH_ERISTA_GPU=1, -DSWITCH_LITE_GPU=1 or
- * -DSWITCH_OLED_GPU=1. Not run on hardware yet.
+ * -DSWITCH_IOWA_GPU=1 or -DSWITCH_OLED_GPU=1. Not run on hardware yet.
  */
-#if defined(SWITCH_ERISTA_GPU) || defined(SWITCH_LITE_GPU) || defined(SWITCH_OLED_GPU)
+#if defined(SWITCH_IOWA_GPU) || defined(SWITCH_ERISTA_GPU) || defined(SWITCH_LITE_GPU) || defined(SWITCH_OLED_GPU)
 #include <Uefi.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
@@ -31,7 +31,9 @@
 #else
 /* Lite (HDH-001) and OLED (HEG-001) are both T210B01. */
 #define WINX_GPU_HIDREV   GH_HIDREV_T210B01
-#if defined(SWITCH_OLED_GPU)
+#if defined(SWITCH_IOWA_GPU)
+#define WINX_GPU_BOARD L"Iowa"
+#elif defined(SWITCH_OLED_GPU)
 #define WINX_GPU_BOARD    L"OLED"
 #else
 #define WINX_GPU_BOARD    L"Lite"

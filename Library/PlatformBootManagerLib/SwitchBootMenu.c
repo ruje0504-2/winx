@@ -1135,7 +1135,7 @@ SwitchBootMenuRun (
           PlatformWifiPrepareBeforeBoot ();
         }
 #endif
-#if defined(SWITCH_ERISTA_GPU) || defined(SWITCH_OLED_GPU)
+#if defined(SWITCH_IOWA_GPU) || defined(SWITCH_ERISTA_GPU) || defined(SWITCH_OLED_GPU)
         if (Option->Description != NULL &&
             (ContainsAsciiNoCase (Option->Description, L"Windows") ||
              ContainsAsciiNoCase (Option->Description, L"WinARM"))) {

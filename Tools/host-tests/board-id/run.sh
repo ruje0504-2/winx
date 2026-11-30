@@ -18,7 +18,7 @@ for profile in ICOSA IOWA HOAG AULA GENERIC QEMU; do
     "$tmp/test"
     case "$profile" in
         ICOSA) set -- "$@" -DSWITCH_ERISTA_GPU ;;
-        IOWA)  ;;
+        IOWA)  set -- "$@" -DSWITCH_IOWA_GPU ;;
         HOAG)  set -- "$@" -DSWITCH_LITE_GPU ;;
         AULA)  set -- "$@" -DSWITCH_OLED_GPU ;;
         *)     continue ;;

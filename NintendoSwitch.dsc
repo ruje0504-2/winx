@@ -117,6 +117,7 @@
     !error "SWITCH_IOWA_GPU requires the Hekate boot chain"
   !endif
   DEFINE IOWA_GPU_FLAGS = -DSWITCH_IOWA_GPU=1
+  DEFINE GPU_HANDOFF_FLAGS = -DSWITCH_IOWA_GPU=1
 !endif
 !ifdef SWITCH_OLED_GPU
   !ifndef SWITCH_BOARD_OLED

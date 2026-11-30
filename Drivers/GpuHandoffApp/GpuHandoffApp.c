@@ -8,7 +8,7 @@
  * Use it while developing the Windows TegraGpu driver or the hand-off logic: no BL33
  * rebuild is needed, and it shows exactly what the Windows driver's tg_gpu_power_up()
  * will see (it needs RESET_X bit 24 and CLAMP bit 0 both set, otherwise it returns BUSY).
- * HIDREV and ODM4 select the retail board. Iowa supports inventory only.
+ * HIDREV and ODM4 select the retail board. Iowa inventory builds require SWITCH_IOWA_GPU to restore isolation.
  * It never powers the GPU. Not run on hardware yet.
  */
 #include <Uefi.h>
@@ -137,10 +137,12 @@ UefiMain (
   }
   PrintState (L"before");
   if (HasArgument (ImageHandle, L"-fix")) {
+#ifndef SWITCH_IOWA_GPU
     if (Board.Board == WinxSwitchBoardIowa) {
       Print (L"Iowa GPU hand-off: observation only.\r\n");
       return EFI_UNSUPPORTED;
     }
+#endif
     enum gpu_handoff_result  Result = gpu_handoff_prepare (&Io, Expected, &Report);
     Print (L"gpu_handoff_prepare = %u (0 cold, 1 restored, 2 bad arg, 3 wrong SoC, 4 bus error, 5 MC drain timeout, 6 not isolated)\r\n",
            (UINT32)Result);

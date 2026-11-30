@@ -105,7 +105,7 @@ int main (void)
     mHid = ids[i].Hid;
     mOdm = ids[i].Odm;
     assert (UefiMain (NULL, NULL) == EFI_UNSUPPORTED);
-#ifndef SWITCH_BOARD_IOWA
+#if !defined(SWITCH_BOARD_IOWA) || defined(SWITCH_IOWA_GPU)
     PlatformGpuHandoffBeforeBoot ();
 #endif
     assert (mGpuReads == 0 && mEvents == 0);
@@ -114,7 +114,7 @@ int main (void)
   mOdm = ids[EXPECTED_BOARD].Odm;
   assert (UefiMain (NULL, NULL) == EFI_SUCCESS && mGpuReads == 3);
   mParams.Argc = 2;
-#ifdef SWITCH_BOARD_IOWA
+#if defined(SWITCH_BOARD_IOWA) && !defined(SWITCH_IOWA_GPU)
   assert (UefiMain (NULL, NULL) == EFI_UNSUPPORTED && mGpuReads == 6 && mEvents == 0);
 #else
   assert (UefiMain (NULL, NULL) == EFI_SUCCESS);
