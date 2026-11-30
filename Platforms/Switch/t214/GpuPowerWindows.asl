@@ -38,7 +38,7 @@
         }
 
         // Independent battery class driver, not part of the fan/GPU endpoint.
-        // No PD/OTG resource is published until the XUSB/source path is selected.
+        // PD is published only after the external XUSB preparation succeeds.
         Device (BAT0)
         {
 #ifdef SWITCH_BOARD_IOWA
@@ -47,11 +47,33 @@
             Name (_HID, "SWOA0316")
 #endif
             Name (_UID, Zero)
+#ifdef SWITCH_B01_USB
+            Name (_DEP, Package () { \_SB.I2C1, \_SB.GPI0 })
+#else
             Name (_DEP, Package () { \_SB.I2C1 })
-            Name (_CRS, ResourceTemplate () {
+#endif
+            Name (BRES, ResourceTemplate () {
                 I2cSerialBusV2 (0x36, ControllerInitiated, 100000, AddressingMode7Bit, "\\_SB.I2C1", 0, ResourceConsumer, , Exclusive, )
                 I2cSerialBusV2 (0x6B, ControllerInitiated, 100000, AddressingMode7Bit, "\\_SB.I2C1", 0, ResourceConsumer, , Exclusive, )
             })
+#ifdef SWITCH_B01_USB
+            Name (PRES, ResourceTemplate () {
+                I2cSerialBusV2 (0x18, ControllerInitiated, 100000, AddressingMode7Bit, "\\_SB.I2C1", 0, ResourceConsumer, , Exclusive, )
+                GpioIo (Exclusive, PullDown, 0, 0, IoRestrictionOutputOnly, "\\_SB.GPI0", 0, ResourceConsumer, , ) { 187 } // PX3 vdd5v3
+                GpioIo (Exclusive, PullDown, 0, 0, IoRestrictionOutputOnly, "\\_SB.GPI0", 0, ResourceConsumer, , ) { 85 }  // PK5 VCONN
+                // bm92txx.c requests level-low; its DTS edge is superseded by
+                // request_irq(IRQF_TRIGGER_LOW). PMC wake source is PK4/14.
+                GpioInt (Level, ActiveLow, ExclusiveAndWake, PullUp, 0, "\\_SB.GPI0", 0, ResourceConsumer, , ) { 84 }
+            })
+#endif
+            Method (_CRS, 0, NotSerialized) {
+#ifdef SWITCH_B01_USB
+                If (LEqual (\_SB.XHC0._STA (), 0x0F)) {
+                    Return (ConcatenateResTemplate (BRES, PRES))
+                }
+#endif
+                Return (BRES)
+            }
             Method (_STA, 0, NotSerialized) { Return (\_SB.GPU0._STA ()) }
         }
 

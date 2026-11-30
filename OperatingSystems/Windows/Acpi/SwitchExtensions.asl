@@ -13,7 +13,7 @@
 #if defined(SWITCH_OLED_GPU) && defined(SWITCH_BOARD_AULA)
 #include "../../../Platforms/Switch/t214/Aula/Acpi/Windows.asl"
 #endif
-#if defined(SWITCH_ACPI_SWOA_ENABLE) || defined(SWITCH_LITE_TOUCH)
+#if defined(SWITCH_ACPI_SWOA_ENABLE) || defined(SWITCH_LITE_TOUCH) || defined(SWITCH_B01_USB)
         // ---- Windows-for-Switch (hayato41200) SWOA devices -------------------------------
         // ACPI\SWOA0101..0801: GPIO, I2C, battery/USB-C, fan/backlight, touch, power
         // button, CPU clock, RTC. They are only useful together with the matching kernel
@@ -31,7 +31,7 @@
             Name (_CRS, ResourceTemplate ()
             {
                 Memory32Fixed (ReadWrite, 0x6000D000, 0x00001000)
-#ifdef SWITCH_LITE_TOUCH
+#if defined(SWITCH_LITE_TOUCH) || defined(SWITCH_B01_USB)
                 // One assigned GIC interrupt per bank in _CRS.
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 0x40 }
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 0x41 }

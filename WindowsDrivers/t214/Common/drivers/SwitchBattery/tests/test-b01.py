@@ -97,6 +97,8 @@ static void MmUnmapIoSpace(PULONG p,unsigned size){assert((p==ids || p==ids+1) &
 static unsigned WdfCmResourceListGetCount(WDFCMRESLIST r){return r->count;}
 static PCM_PARTIAL_RESOURCE_DESCRIPTOR WdfCmResourceListGetDescriptor(WDFCMRESLIST r,unsigned i){assert(i<r->count);return &r->item[i];}
 static void SwBatTrace(const wchar_t *n,ULONG v){(void)n;(void)v;}
+/* Full GPIO/IRQ admission and PnP are executed by test-b01-usb.py. */
+static NTSTATUS SwBatB01PrepareResources(WDFDEVICE d,WDFCMRESLIST raw,WDFCMRESLIST r){(void)raw;(void)r;return d->Connections==2?0:STATUS_DEVICE_CONFIGURATION_ERROR;}
 static NTSTATUS SwBatReadRegs(void *target,UCHAR reg,UCHAR *out,ULONG length){
     if (++reads==read_fail || !target) return IO_ERROR;
     if(length==2){assert(reg==GAUGE_REPSOC || reg==GAUGE_VCELL);USHORT v=reg==GAUGE_REPSOC?soc:cell;out[0]=v;out[1]=v>>8;}

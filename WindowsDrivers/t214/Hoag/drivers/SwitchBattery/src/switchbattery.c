@@ -37,6 +37,9 @@
 #include <wdf.h>
 #include <batclass.h>
 #include <spb.h>
+#ifdef SWITCH_B01_BATTERY
+#include <gpio.h>
+#endif
 #include "usb_pd.h"
 #include "gauge_telemetry.h"
 
@@ -127,6 +130,17 @@ typedef struct _SWBAT_DEVICE {
     NTSTATUS LastLimitStatus;
     SWBAT_TELEMETRY_STATUS Telemetry;
     ULONGLONG TelemetryTime;
+#ifdef SWITCH_B01_BATTERY
+    WDFIOTARGET VbusSupply, VconnSupply;
+    LARGE_INTEGER VbusId, VconnId;
+    WDFINTERRUPT PdInterrupt;
+    WDFWORKITEM PdIrqWork;
+    ULONG GpioConnections, PdIrqCount;
+    volatile LONG PdAlerts, PdIrqFault;
+    USHORT PdSavedConfig, PdSavedVendor;
+    BOOLEAN PdSaved, PdSuppliesReady, PdSupplyOwned;
+    volatile BOOLEAN PdD0;
+#endif
 } SWBAT_DEVICE, *PSWBAT_DEVICE;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(SWBAT_DEVICE, SwBatGetDevice)
 
@@ -286,9 +300,36 @@ static VOID SwBatSleepMs(ULONG Ms)
 static NTSTATUS SwBatSetBqMode(PSWBAT_DEVICE Dev, UCHAR Mode)
 {
     UCHAR Pwr = 0, Verify = 0;
+#ifdef SWITCH_B01_BATTERY
+    /* All B01 role transitions, including boost retry, use the same owner.
+     * REG01 reset bits are never replayed. Source/sink changes must also
+     * retain the accepted user charging hold.
+     */
+    if (Mode == BQ_MODE_OTG && !Dev->PdSuppliesReady) return STATUS_DEVICE_NOT_READY;
+    if (Mode == BQ_MODE_CHARGE && (Dev->ChargeInhibited || Dev->SuspendChargeDisabled)) Mode = 0;
+#endif
     NTSTATUS Status = SwBatReadRegs(Dev->Charger, BQ_PWR_ON, &Pwr, 1);
+#ifdef SWITCH_B01_BATTERY
+    if (NT_SUCCESS(Status) && Mode == BQ_MODE_OTG) {
+        USHORT S1=0,S2=0; UCHAR Sys=0;
+        Status=SwBatRead16(Dev->Pd,BM_STATUS1,&S1);
+        if (NT_SUCCESS(Status)) Status=SwBatRead16(Dev->Pd,BM_STATUS2,&S2);
+        if (NT_SUCCESS(Status)) Status=SwBatReadRegs(Dev->Charger,CHARGER_SYSSTAT,&Sys,1);
+        if (NT_SUCCESS(Status) &&
+            ((S1 & (BM_INSERT|BM_SRC_MODE)) != (BM_INSERT|BM_SRC_MODE) ||
+             !(S2 & BM_OTG_INSERT) || ((Sys>>6)&3)==1 || ((Sys>>6)&3)==2 ||
+             ((S1 & BM_VSAFE) && !(Pwr & BQ_MODE_OTG)))) Status=STATUS_DEVICE_BUSY;
+        if (!NT_SUCCESS(Status)) return Status;
+    }
+#endif
     if (NT_SUCCESS(Status)) {
-        Status = SwBatWrite8(Dev->Charger, BQ_PWR_ON, (UCHAR)((Pwr & ~(BQ_RESET_BITS | BQ_MODE_MASK)) | Mode));
+        UCHAR Target = (UCHAR)((Pwr & ~(BQ_RESET_BITS | BQ_MODE_MASK)) | Mode);
+#ifdef SWITCH_B01_BATTERY
+        /* bq2419x_vbus_enable/disable: 1.3 A boost while sourcing, 0.5 A
+         * when disabled. This is the boost field, not battery charge current. */
+        if (Dev->Connections == 3) Target = (UCHAR)((Target & ~1u) | (Mode == BQ_MODE_OTG));
+#endif
+        Status = SwBatWrite8(Dev->Charger, BQ_PWR_ON, Target);
     }
     if (NT_SUCCESS(Status)) {
         Status = SwBatReadRegs(Dev->Charger, BQ_PWR_ON, &Verify, 1);
@@ -296,6 +337,16 @@ static NTSTATUS SwBatSetBqMode(PSWBAT_DEVICE Dev, UCHAR Mode)
     if (NT_SUCCESS(Status) && (Verify & BQ_MODE_MASK) != Mode) {
         Status = STATUS_DEVICE_DATA_ERROR;
     }
+#ifdef SWITCH_B01_BATTERY
+    if (NT_SUCCESS(Status) && Dev->Connections == 3 && (Verify & 1) != (Mode == BQ_MODE_OTG))
+        Status = STATUS_DEVICE_DATA_ERROR;
+    if (!NT_SUCCESS(Status) && Mode == BQ_MODE_OTG) {
+        // A transport/readback failure does not prove the write had no effect.
+        NTSTATUS Cleanup=SwBatSetBqMode(Dev,BQ_MODE_CHARGE);
+        if (!NT_SUCCESS(Cleanup)) Dev->Usbc=UsbcHost;
+        SwBatTrace(L"UsbcBoostRollbackStatus",(ULONG)Cleanup);
+    }
+#endif
     SwBatTrace(L"UsbcBqReg01", Verify);
     return Status;
 }
@@ -594,10 +645,22 @@ static NTSTATUS SwBatConfigurePd(WDFDEVICE Device, PSWBAT_DEVICE Dev)
     if (NT_SUCCESS(Status)) Status = SwBatRead16(Dev->Pd, BM_FW_REV, &Rev);
     if (!NT_SUCCESS(Status)) return Status;
     if (Type != 0x0603 || Rev <= 0x0644 || Rev == 0xFFFF) return STATUS_NOT_SUPPORTED;
+#ifdef SWITCH_B01_BATTERY
+    if (!Dev->PdSaved) {
+        Status = SwBatRead16(Dev->Pd, BM_VENDOR_CONFIG, &Dev->PdSavedVendor);
+        if (NT_SUCCESS(Status)) Status = SwBatRead16(Dev->Pd, BM_CONFIG1, &Dev->PdSavedConfig);
+        if (!NT_SUCCESS(Status)) return Status;
+        Dev->PdSaved = TRUE;
+    }
+#endif
     Status = SwBatPdClear(Dev->Pd, BM_VENDOR_CONFIG, (1u << 2));
     if (NT_SUCCESS(Status)) Status = SwBatPdClear(Dev->Pd, BM_CONFIG1, (3u << 14));
     return Status;
 }
+
+#ifdef SWITCH_B01_BATTERY
+#include "b01_usb.h"
+#endif
 
 /* Start state: keep what UEFI set up (VBUS out = host). Caller holds Dev->Lock. */
 static VOID SwBatUsbcStart(PSWBAT_DEVICE Dev)
@@ -922,9 +985,7 @@ NTSTATUS SwBatEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIS
     Dev->LastLimitStatus = STATUS_SUCCESS;
     SwBatTrace(L"ChargeLimit", Dev->ChargeLimit);
 #ifdef SWITCH_B01_BATTERY
-    /* This profile owns gauge/charger only. PD needs a separately reviewed
-     * XUSB/VBUS/VCONN handoff, not just a third connection in an old DSDT. */
-    return (Dev->Connections == 2) ? STATUS_SUCCESS : STATUS_DEVICE_CONFIGURATION_ERROR;
+    return SwBatB01PrepareResources(Device, Raw, Translated);
 #else
     return (Dev->Connections >= 2) ? STATUS_SUCCESS : STATUS_DEVICE_CONFIGURATION_ERROR;
 #endif
@@ -937,12 +998,12 @@ NTSTATUS SwBatEvtSelfManagedIoInit(WDFDEVICE Device)
     BATTERY_STATUS First;
     NTSTATUS Status;
 
-    Status = SwBatOpenTarget(Device, Dev->GaugeId, &Dev->Gauge);
+    Status = Dev->Gauge ? STATUS_SUCCESS : SwBatOpenTarget(Device, Dev->GaugeId, &Dev->Gauge);
     SwBatTrace(L"OpenGaugeStatus", (ULONG)Status);
     if (!NT_SUCCESS(Status)) {
         return Status;
     }
-    Status = SwBatOpenTarget(Device, Dev->ChargerId, &Dev->Charger);
+    Status = Dev->Charger ? STATUS_SUCCESS : SwBatOpenTarget(Device, Dev->ChargerId, &Dev->Charger);
     SwBatTrace(L"OpenChargerStatus", (ULONG)Status);    /* not fatal: unknown = on battery */
 
     WdfWaitLockAcquire(Dev->Lock, NULL);
@@ -1036,7 +1097,11 @@ NTSTATUS SwBatEvtSelfManagedIoRestart(WDFDEVICE Device)
     Dev->Stopping = FALSE;
     if (Dev->Timer != NULL) WdfTimerStart(Dev->Timer, WDF_REL_TIMEOUT_IN_MS(POLL_MS));
     if (Dev->Pd != NULL && Dev->UsbcTimer != NULL) {
+#ifdef SWITCH_B01_BATTERY
+        NTSTATUS Status = Dev->PdSuppliesReady ? STATUS_SUCCESS : STATUS_DEVICE_NOT_READY;
+#else
         NTSTATUS Status = SwBatConfigurePd(Device, Dev);
+#endif
         Dev->PdConfigured = NT_SUCCESS(Status);
         SwBatTrace(L"UsbcSetupStatus", (ULONG)Status);
         if (Dev->PdConfigured) {
@@ -1060,6 +1125,9 @@ NTSTATUS SwBatEvtSelfManagedIoSuspend(WDFDEVICE Device)
     if (Dev->UsbcTimer != NULL) {
         WdfTimerStop(Dev->UsbcTimer, TRUE);
     }
+#ifdef SWITCH_B01_BATTERY
+    if (Dev->PdIrqWork) WdfWorkItemFlush(Dev->PdIrqWork);
+#endif
     /* Switch a configured Mariko PD path back to charge mode while I2C is in D0. */
     if (Dev->PdConfigured && SwBatUsesMarikoPd(Dev->PdBoard) && Dev->Usbc == UsbcHost) {
         WdfWaitLockAcquire(Dev->Lock, NULL);
@@ -1073,7 +1141,14 @@ NTSTATUS SwBatEvtSelfManagedIoSuspend(WDFDEVICE Device)
         (VOID)SwBatSuspendChargeLimit(Dev);
         WdfWaitLockRelease(Dev->Lock);
     }
+#ifdef SWITCH_B01_BATTERY
+    WdfWaitLockAcquire(Dev->Lock, NULL);
+    NTSTATUS Status = SwBatB01StopPd(Dev);
+    WdfWaitLockRelease(Dev->Lock);
+    return Status;
+#else
     return STATUS_SUCCESS;
+#endif
 }
 
 VOID SwBatEvtSelfManagedIoCleanup(WDFDEVICE Device)
@@ -1208,6 +1283,11 @@ NTSTATUS SwBatEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     Pnp.EvtDeviceSelfManagedIoSuspend = SwBatEvtSelfManagedIoSuspend;
     Pnp.EvtDeviceSelfManagedIoRestart = SwBatEvtSelfManagedIoRestart;
     Pnp.EvtDeviceSelfManagedIoCleanup = SwBatEvtSelfManagedIoCleanup;
+#ifdef SWITCH_B01_BATTERY
+    Pnp.EvtDeviceD0Entry = SwBatB01D0Entry;
+    Pnp.EvtDeviceD0Exit = SwBatB01D0Exit;
+    Pnp.EvtDeviceReleaseHardware = SwBatB01Release;
+#endif
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &Pnp);
     Status = WdfDeviceInitAssignWdmIrpPreprocessCallback(DeviceInit,
         SwBatPreprocessDeviceControl, IRP_MJ_DEVICE_CONTROL, NULL, 0);
@@ -1221,6 +1301,9 @@ NTSTATUS SwBatEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
         return Status;
     }
     Dev = SwBatGetDevice(Device);
+#ifdef SWITCH_B01_BATTERY
+    Dev->Stopping = TRUE;
+#endif
     WDF_OBJECT_ATTRIBUTES_INIT(&Attributes);
     Attributes.ParentObject = Device;
     Status = WdfWaitLockCreate(&Attributes, &Dev->Lock);

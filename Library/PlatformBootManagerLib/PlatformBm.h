@@ -27,6 +27,13 @@
 #include <Library/UefiLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 
+#if defined(SWITCH_WIFI_RUNTIME) || defined(SWITCH_B01_USB)
+EFI_STATUS WinxPrepareWindowsDevice (EFI_HANDLE Volume, CHAR16 *FileName, CONST CHAR8 Name[4]);
+#endif
+#ifdef SWITCH_B01_USB
+VOID PlatformB01UsbPrepareBeforeBoot (EFI_DEVICE_PATH_PROTOCOL *Path);
+#endif
+
 #ifdef SWITCH_WIFI_ERISTA
 VOID PlatformWifiPrepareBeforeBoot (VOID);
 #endif

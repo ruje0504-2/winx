@@ -1139,6 +1139,9 @@ SwitchBootMenuRun (
         if (Option->Description != NULL &&
             (ContainsAsciiNoCase (Option->Description, L"Windows") ||
              ContainsAsciiNoCase (Option->Description, L"WinARM"))) {
+#ifdef SWITCH_B01_USB
+          PlatformB01UsbPrepareBeforeBoot (Option->FilePath);
+#endif
           PlatformGpuHandoffBeforeBoot ();
         }
 #endif
