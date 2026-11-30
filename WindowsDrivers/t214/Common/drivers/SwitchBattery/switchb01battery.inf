@@ -34,6 +34,13 @@ HKR,,PdBoard,0x00010001,2
 HKR,,PdBoard,0x00010001,3
 [CopyDriver]
 switchb01battery.sys
+[IowaInstall.NT.HW]
+AddReg=BatterySecurity
+[AulaInstall.NT.HW]
+AddReg=BatterySecurity
+[BatterySecurity]
+; Same bounded charge-limit/telemetry endpoint ACL as accepted Battery15.
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)"
 [IowaInstall.NT.Services]
 AddService=switchb01battery,0x00000002,BatteryService
 [AulaInstall.NT.Services]

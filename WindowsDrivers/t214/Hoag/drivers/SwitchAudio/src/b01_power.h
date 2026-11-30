@@ -32,6 +32,7 @@ public:
     STDMETHODIMP_(void) PowerChangeState(POWER_STATE value) {
         PAGED_CODE();
         if (value.DeviceState==State) return;
+        SaControlGuard control;
         KIRQL irql;
         if (value.DeviceState!=PowerDeviceD0) {
             // PortCls pauses streams first. Gate all later stream MMIO before
@@ -46,6 +47,9 @@ public:
             }
             g_Hw.Ready=FALSE;
             KeReleaseSpinLock(&g_Hw.Lock,irql);
+            NTSTATUS retired=SaAdmaStop();
+            if (NT_SUCCESS(retired)) SaReleaseHeld();
+            SaTrace(L"AudioSuspendRetireStatus",(ULONG)retired);
             if (g_Hw.Spb) {
                 (void)SaCodecWrite(RT5640_SPK_VOL,SA_SPK_VOL|SA_MUTE);
                 (void)SaCodecWrite(RT5640_HP_VOL,SA_HP_VOL|SA_MUTE);
@@ -53,11 +57,12 @@ public:
             SaJackStop();
         } else {
             NTSTATUS status=STATUS_DEVICE_NOT_READY;
-            if (Saved && g_Hw.Ahub && g_Hw.Adma && SaCheckApe()==15) {
+            if (Saved && g_Hw.Ahub && g_Hw.Adma && SaCheckApe()==15 &&
+                NT_SUCCESS(SaAdmaStop())) {
+                SaReleaseHeld();
                 KeAcquireSpinLock(&g_Hw.Lock,&irql);
                 for(ULONG i=0;i<ARRAYSIZE(Registers);++i) WrAhub(Registers[i],Values[i]);
                 WrAhub(I2S1_RX_ENABLE,1);WrAhub(I2S1_ENABLE,1);
-                SaAdmaStop();
                 ++g_Hw.PowerEpoch;
                 KeReleaseSpinLock(&g_Hw.Lock,irql);
                 SaJackStart(Resources);
@@ -97,8 +102,16 @@ static NTSTATUS SaB01StartResult(NTSTATUS status)
 {
     if (!NT_SUCCESS(status)) {
         SaJackStop();
+        SaControlGuard control;
+        KIRQL irql;
+        KeAcquireSpinLock(&g_Hw.Lock,&irql);
+        g_Hw.Ready=FALSE;
+        KeReleaseSpinLock(&g_Hw.Lock,irql);
+        NTSTATUS retired=SaAdmaStop();
+        if (!NT_SUCCESS(retired)) return status; /* Accepted lifetime/held-buffer owner stays alive. */
+        SaReleaseHeld();
+        SaEndLifetime();
         if(g_Hw.Adma) {
-            if(SaCheckApe()==15) SaAdmaStop();
             MmUnmapIoSpace((PVOID)g_Hw.Adma,ADMA_LENGTH);
         }
         if(g_Hw.Ahub) MmUnmapIoSpace((PVOID)g_Hw.Ahub,AHUB_LENGTH);

@@ -28,6 +28,7 @@ harness = r'''
 #include <string.h>
 #include <wchar.h>
 typedef int32_t NTSTATUS, LONG;
+typedef void VOID;
 typedef uint32_t ULONG, *PULONG;
 typedef uint64_t ULONGLONG;
 typedef uint16_t USHORT, *PUSHORT;
@@ -35,13 +36,17 @@ typedef uint8_t UCHAR, BOOLEAN;
 typedef void *WDFIOTARGET;
 typedef union { struct {ULONG LowPart; LONG HighPart;}; uint64_t QuadPart; } LARGE_INTEGER, PHYSICAL_ADDRESS;
 typedef struct { ULONG PowerState, Capacity, Voltage; LONG Rate; } BATTERY_STATUS, *PBATTERY_STATUS;
-typedef struct device { void *Gauge, *Charger; LARGE_INTEGER GaugeId,ChargerId,PdId; ULONG Connections,PdBoard; } *PSWBAT_DEVICE, *WDFDEVICE;
+typedef struct device { void *Gauge, *Charger; LARGE_INTEGER GaugeId,ChargerId,PdId; ULONG Connections,PdBoard;
+    ULONG ChargeLimit,ChargeInhibited,ChargeLimitInitialized,SuspendChargeDisabled;NTSTATUS LastLimitStatus;
+    struct {ULONG Version,Flags,LastStatus;} Telemetry;ULONGLONG TelemetryTime;
+} *PSWBAT_DEVICE, *WDFDEVICE;
 typedef struct { unsigned Type; struct { struct {unsigned Class,Type,IdLowPart,IdHighPart;} Connection;} u; } RESOURCE, *PCM_PARTIAL_RESOURCE_DESCRIPTOR;
 typedef struct resources {unsigned count;RESOURCE item[4];} *WDFCMRESLIST;
 typedef unsigned WDFKEY;
 #define SWITCH_B01_BATTERY 1
 #define NT_SUCCESS(x) ((x)>=0)
 #define STATUS_SUCCESS 0
+#define STATUS_DEVICE_NOT_READY ((NTSTATUS)0xc00000a3)
 #define STATUS_DEVICE_CONFIGURATION_ERROR ((NTSTATUS)0xc0000182)
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xc000009a)
 #define IO_ERROR ((NTSTATUS)0xc0000185)
@@ -62,6 +67,15 @@ typedef unsigned WDFKEY;
 #define GAUGE_REPSOC 6
 #define GAUGE_VCELL 9
 #define CHARGER_SYSSTAT 8
+#define SWBAT_CHARGE_LIMIT_HIGH 85u
+#define SWBAT_TELEMETRY_VERSION 1u
+#define RtlZeroMemory(p,n) memset(p,0,n)
+#define FALSE 0
+/* Charge-limit and telemetry subsystems have separate production controls. */
+static ULONG SwBatReadParam(const wchar_t *name,ULONG value){assert(!wcscmp(name,L"ChargeLimit"));return value;}
+static int SwBatChargeLimitValid(ULONG value){return value==85;}
+static void SwBatSampleTelemetry(PSWBAT_DEVICE d,USHORT cell){(void)d;(void)cell;}
+static NTSTATUS SwBatApplyChargeLimit(PSWBAT_DEVICE d,ULONG soc){assert(d&&soc<=100);return 0;}
 static ULONG board, ids[2];
 static unsigned open_fail, query_fail, map_fail, maps, unmaps, closed, reads, read_fail;
 static USHORT soc=50*256, cell=4000*8*1000/625;

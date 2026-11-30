@@ -48,7 +48,9 @@ struct Resources {unsigned refs=1;void AddRef(){++refs;}void Release(){assert(re
 using PRESOURCELIST=Resources*;
 static struct {unsigned Lock{};bool Ready{true};void *Ahub{(void*)1},*Adma{(void*)2},*Spb{(void*)3},*Gpio{(void*)4},*JackThread{(void*)5};unsigned PowerEpoch{};} g_Hw;
 static unsigned ape=15,reads,writes,muted,paused,stopped,starts,unmaps,dma_stops;
-static bool fail_register,fail_jack;
+static bool fail_register,fail_jack,fail_retire,control_held;
+static unsigned held_releases,lifetime_ends;
+class SaControlGuard { public: SaControlGuard(){assert(!control_held);control_held=true;}~SaControlGuard(){control_held=false;} };
 static uint32_t regs[0x2000/4];static IAdapterPowerManagement *pc;
 static LONG InterlockedIncrement(LONG *v){return ++*v;}static LONG InterlockedDecrement(LONG *v){return --*v;}
 static void KeAcquireSpinLock(unsigned *l,KIRQL *v){assert(!*l);*l=1;*v=0;}
@@ -56,7 +58,9 @@ static void KeReleaseSpinLock(unsigned *l,KIRQL v){assert(*l==1&&!v);*l=0;}
 static unsigned SaCheckApe(){assert(!g_Hw.Lock);return ape;}
 static unsigned RdAhub(unsigned a){assert(g_Hw.Ahub&&ape==15&&a<0x2000);++reads;return regs[a/4];}
 static void WrAhub(unsigned a,unsigned v){assert(g_Hw.Ahub&&ape==15&&a<0x2000);++writes;regs[a/4]=v;}
-static void SaAdmaStop(){assert(g_Hw.Adma);++dma_stops;}
+static NTSTATUS SaAdmaStop(){assert(control_held&&!g_Hw.Lock);++dma_stops;return fail_retire?-9:0;}
+static void SaReleaseHeld(){assert(control_held);++held_releases;}
+static void SaEndLifetime(){++lifetime_ends;}
 static void SaJackPause(){assert(!g_Hw.Lock);g_Hw.JackThread=nullptr;++paused;}
 static NTSTATUS SaCodecWrite(unsigned reg,unsigned v){assert(g_Hw.Spb&&(reg==1||reg==2)&&(v&SA_MUTE)==SA_MUTE);++muted;return 0;}
 static void SaJackStop(){assert(!g_Hw.Lock);g_Hw.Spb=g_Hw.Gpio=g_Hw.JackThread=nullptr;++stopped;}
@@ -65,7 +69,7 @@ static void SaTrace(const wchar_t*,ULONG){}
 static void MmUnmapIoSpace(void *p,unsigned size){assert(p&&(size==ADMA_LENGTH||size==AHUB_LENGTH));++unmaps;}
 static NTSTATUS PcRegisterAdapterPowerManagement(IAdapterPowerManagement *p,void*){assert(!pc);if(fail_register)return -8;void *q=nullptr;assert(!p->QueryInterface(1,&q));pc=static_cast<IAdapterPowerManagement*>(q);return 0;}
 static NTSTATUS PcUnregisterAdapterPowerManagement(void*){assert(pc);pc->Release();pc=nullptr;return 0;}
-static void reset(){assert(!pc);g_Hw={};ape=15;reads=writes=muted=paused=stopped=starts=unmaps=dma_stops=0;fail_register=fail_jack=false;for(unsigned i=0;i<0x800;++i)regs[i]=i^0x112233;}
+static void reset(){assert(!pc&&!control_held);g_Hw={};ape=15;reads=writes=muted=paused=stopped=starts=unmaps=dma_stops=held_releases=lifetime_ends=0;fail_register=fail_jack=fail_retire=false;for(unsigned i=0;i<0x800;++i)regs[i]=i^0x112233;}
 '''
 tests=r'''
 int main(){
@@ -78,11 +82,12 @@ int main(){
  pc->PowerChangeState({PowerDeviceD3});assert(!g_Hw.Ready&&!g_Hw.JackThread&&muted==2&&reads==15&&!writes);
  unsigned old_stopped=stopped;pc->PowerChangeState({PowerDeviceD3});assert(stopped==old_stopped);
  memset(regs,0,sizeof regs);pc->PowerChangeState({PowerDeviceD0});
- assert(g_Hw.Ready&&g_Hw.PowerEpoch==1&&writes==17&&dma_stops==1&&starts==1&&regs[0x840/4]==((0x840/4)^0x112233));
+ assert(g_Hw.Ready&&g_Hw.PowerEpoch==1&&writes==17&&dma_stops==2&&starts==1&&regs[0x840/4]==((0x840/4)^0x112233));
  pc->PowerChangeState({PowerDeviceD3});ape=0;writes=0;pc->PowerChangeState({PowerDeviceD0});assert(!g_Hw.Ready&&!writes);
  SaB01PowerDetach(nullptr);assert(!g_B01Power&&!pc&&r.refs==1);
  reset();assert(!SaB01PowerAttach(nullptr,&r));pc->PowerChangeState({PowerDeviceD3});fail_jack=true;pc->PowerChangeState({PowerDeviceD0});assert(!g_Hw.Ready);SaB01PowerDetach(nullptr);assert(r.refs==1);
  reset();assert(SaB01StartResult(-5)==-5&&!g_Hw.Ready&&!g_Hw.Ahub&&!g_Hw.Adma&&unmaps==2);
+ reset();fail_retire=true;assert(SaB01StartResult(-5)==-5&&!g_Hw.Ready&&g_Hw.Ahub&&g_Hw.Adma&&!unmaps&&!held_releases&&!lifetime_ends);
  puts("PASS: B01 PortCls references, D3 gate/mute/join, D0 register restore and DMA epoch, unavailable clock/jack rejection, failed-start mapping cleanup");
 }
 '''
