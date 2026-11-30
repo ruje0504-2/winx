@@ -36,9 +36,9 @@ typedef uint8_t UCHAR, BOOLEAN;
 typedef void *WDFIOTARGET;
 typedef union { struct {ULONG LowPart; LONG HighPart;}; uint64_t QuadPart; } LARGE_INTEGER, PHYSICAL_ADDRESS;
 typedef struct { ULONG PowerState, Capacity, Voltage; LONG Rate; } BATTERY_STATUS, *PBATTERY_STATUS;
-typedef struct device { void *Gauge, *Charger; LARGE_INTEGER GaugeId,ChargerId,PdId; ULONG Connections,PdBoard;
+typedef struct device { void *Gauge, *Charger; LARGE_INTEGER GaugeId,ChargerId,PdId; ULONG Connections,PdBoard,Stopping;
     ULONG ChargeLimit,ChargeInhibited,ChargeLimitInitialized,SuspendChargeDisabled;NTSTATUS LastLimitStatus;
-    struct {ULONG Version,Flags,LastStatus;} Telemetry;ULONGLONG TelemetryTime;
+    struct {ULONG Version,Flags,LastStatus;} Telemetry;ULONGLONG TelemetryTime;struct {unsigned Hold;} BoardCharge;
 } *PSWBAT_DEVICE, *WDFDEVICE;
 typedef struct { unsigned Type; struct { struct {unsigned Class,Type,IdLowPart,IdHighPart;} Connection;} u; } RESOURCE, *PCM_PARTIAL_RESOURCE_DESCRIPTOR;
 typedef struct resources {unsigned count;RESOURCE item[4];} *WDFCMRESLIST;
@@ -71,6 +71,7 @@ typedef unsigned WDFKEY;
 #define SWBAT_TELEMETRY_VERSION 1u
 #define RtlZeroMemory(p,n) memset(p,0,n)
 #define FALSE 0
+#define TRUE 1
 /* Charge-limit and telemetry subsystems have separate production controls. */
 static ULONG SwBatReadParam(const wchar_t *name,ULONG value){assert(!wcscmp(name,L"ChargeLimit"));return value;}
 static int SwBatChargeLimitValid(ULONG value){return value==85;}
@@ -117,15 +118,15 @@ int main(void){
         reset(b);assert(SwBatEvtPrepareHardware(&d,NULL,(WDFCMRESLIST)&resources)==0);
         assert(d.PdBoard==b && d.GaugeId.LowPart==100 && d.ChargerId.LowPart==101);
         assert(maps==2 && unmaps==2 && closed==1);
-        ids[1]=0x20000;assert(SwBatSelectB01Board(&d,&d)==STATUS_DEVICE_CONFIGURATION_ERROR);
-        reset(b);ids[0]=0x2110;assert(SwBatSelectB01Board(&d,&d)==STATUS_DEVICE_CONFIGURATION_ERROR);
-        for(unsigned n=1;n<=2;++n){reset(b);map_fail=n;assert(SwBatSelectB01Board(&d,&d)==STATUS_INSUFFICIENT_RESOURCES);assert(unmaps==n-1 && closed==1);}
-        reset(b);open_fail=1;assert(SwBatSelectB01Board(&d,&d)==IO_ERROR && !maps && !closed);
-        reset(b);query_fail=1;assert(SwBatSelectB01Board(&d,&d)==IO_ERROR && !maps && closed==1);
+        ids[1]=0x20000;assert(SwBatSelectBoard(&d,&d)==STATUS_DEVICE_CONFIGURATION_ERROR);
+        reset(b);ids[0]=0x2110;assert(SwBatSelectBoard(&d,&d)==STATUS_DEVICE_CONFIGURATION_ERROR);
+        for(unsigned n=1;n<=2;++n){reset(b);map_fail=n;assert(SwBatSelectBoard(&d,&d)==STATUS_INSUFFICIENT_RESOURCES);assert(unmaps==n-1 && closed==1);}
+        reset(b);open_fail=1;assert(SwBatSelectBoard(&d,&d)==IO_ERROR && !maps && !closed);
+        reset(b);query_fail=1;assert(SwBatSelectBoard(&d,&d)==IO_ERROR && !maps && closed==1);
         for(unsigned n=0;n<=4;++n){reset(b);resources.count=n;NTSTATUS s=SwBatEvtPrepareHardware(&d,NULL,(WDFCMRESLIST)&resources);assert((s==0)==(n==2));}
         resources.count=2;
     }
-    for(unsigned b=0;b<=1;++b){reset(b);assert(SwBatSelectB01Board(&d,&d)==STATUS_DEVICE_CONFIGURATION_ERROR);}
+    for(unsigned b=0;b<=1;++b){reset(b);assert(SwBatSelectBoard(&d,&d)==STATUS_DEVICE_CONFIGURATION_ERROR);}
     BATTERY_STATUS out;
     for(unsigned v=0;v<4;++v) for(unsigned c=0;c<4;++c) for(unsigned pg=0;pg<2;++pg){
         reset(2);sys=(v<<6)|(c<<4)|(pg<<2);assert(SwBatReadStatus(&d,&out)==0);
@@ -142,7 +143,29 @@ int main(void){
 with tempfile.TemporaryDirectory(prefix="switch-b01-battery-") as tmp:
     root = Path(tmp)
     code = harness + (base / "usb_pd.h").read_text()
-    code += "\n".join(function(n) for n in ["SwBatSelectB01Board", "SwBatEvtPrepareHardware", "SwBatRead16", "SwBatReadStatus"])
+    code += "\n".join(function(n) for n in ["SwBatSelectBoard", "SwBatEvtPrepareHardware", "SwBatRead16", "SwBatReadStatus"])
     (root / "test.c").write_text(code + checks)
     subprocess.run(["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-g", str(root / "test.c"), "-o", str(root / "test")], check=True)
     subprocess.run([str(root / "test")], check=True)
+
+# The same real selector in the native provider accepts only Icosa/Hoag.
+native_checks = r'''
+int main(void){
+    (void)SwBatReadStatus;(void)SwBatB01PrepareResources;(void)SwBatCurrentCode;
+    struct device d={.Gauge=&d,.Charger=&d};struct resources resources={.count=2};
+    for(unsigned i=0;i<2;++i)resources.item[i]=(RESOURCE){.Type=1,.u.Connection={2,3,100+i,1}};
+    for(unsigned b=0;b<2;++b){
+        reset(b);ids[0]=b?0x2121:0x2111;ids[1]=b?0x200f8:0xfc;
+        assert(SwBatEvtPrepareHardware(&d,NULL,&resources)==0&&d.PdBoard==b&&maps==unmaps&&closed==1);
+        ids[1]=b?0x10000:0xf8;assert(SwBatSelectBoard(&d,&d)==STATUS_DEVICE_CONFIGURATION_ERROR);
+    }
+    for(unsigned b=2;b<=3;++b){reset(b);assert(SwBatSelectBoard(&d,&d)==STATUS_DEVICE_CONFIGURATION_ERROR&&!maps);}
+    puts("Native battery: verified Icosa/Hoag selector and rejected B01 provider IDs passed");
+}
+'''
+with tempfile.TemporaryDirectory(prefix="switch-native-battery-") as tmp:
+    root=Path(tmp)
+    native=code.replace("#define SWITCH_B01_BATTERY 1", "")
+    (root/"test.c").write_text(native+native_checks)
+    subprocess.run(["clang","-std=c11","-Wall","-Wextra","-Werror","-fsanitize=address,undefined","-g",str(root/"test.c"),"-o",str(root/"test")],check=True)
+    subprocess.run([str(root/"test")],check=True)

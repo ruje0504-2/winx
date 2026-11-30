@@ -42,6 +42,8 @@
 #endif
 #include "usb_pd.h"
 #include "gauge_telemetry.h"
+#include "board_charge.h"
+#define SWITCH_BOARD_CHARGING 1
 
 #define GAUGE_REPSOC   0x06
 #define GAUGE_TEMP     0x08
@@ -130,6 +132,7 @@ typedef struct _SWBAT_DEVICE {
     NTSTATUS LastLimitStatus;
     SWBAT_TELEMETRY_STATUS Telemetry;
     ULONGLONG TelemetryTime;
+    SWBAT_BOARD_CHARGE_STATE BoardCharge;
 #ifdef SWITCH_B01_BATTERY
     WDFIOTARGET VbusSupply, VconnSupply;
     LARGE_INTEGER VbusId, VconnId;
@@ -300,6 +303,9 @@ static VOID SwBatSleepMs(ULONG Ms)
 static NTSTATUS SwBatSetBqMode(PSWBAT_DEVICE Dev, UCHAR Mode)
 {
     UCHAR Pwr = 0, Verify = 0;
+#ifdef SWITCH_BOARD_CHARGING
+    if (Mode == BQ_MODE_CHARGE && Dev->BoardCharge.Hold) Mode = 0;
+#endif
 #ifdef SWITCH_B01_BATTERY
     /* All B01 role transitions, including boost retry, use the same owner.
      * REG01 reset bits are never replayed. Source/sink changes must also
@@ -351,6 +357,7 @@ static NTSTATUS SwBatSetBqMode(PSWBAT_DEVICE Dev, UCHAR Mode)
     return Status;
 }
 
+#include "board_charge_io.h"
 #include "charge_limit.h"
 
 /* Nobody services the BQ watchdog; Linux sets ti,watchdog-timeout=0 too. */
@@ -631,14 +638,11 @@ static NTSTATUS SwBatPdClear(WDFIOTARGET Pd, UCHAR Reg, USHORT Mask)
 
 static NTSTATUS SwBatConfigurePd(WDFDEVICE Device, PSWBAT_DEVICE Dev)
 {
-    WDFKEY Key;
-    DECLARE_CONST_UNICODE_STRING(Name, L"PdBoard");
-    NTSTATUS Status = WdfDeviceOpenRegistryKey(Device, PLUGPLAY_REGKEY_DRIVER,
-        KEY_QUERY_VALUE, WDF_NO_OBJECT_ATTRIBUTES, &Key);
-    if (!NT_SUCCESS(Status)) return Status;
-    Status = WdfRegistryQueryULong(Key, &Name, &Dev->PdBoard);
-    WdfRegistryClose(Key);
-    if (!NT_SUCCESS(Status) || Dev->PdBoard == SwBatErista) return Status;
+    // PrepareHardware already validated this policy against HIDREV/ODM4.
+    // Keep that board identity for the whole resource/power epoch.
+    NTSTATUS Status;
+    UNREFERENCED_PARAMETER(Device);
+    if (Dev->PdBoard == SwBatErista) return STATUS_SUCCESS;
     if (!SwBatUsesMarikoPd(Dev->PdBoard)) return STATUS_DEVICE_CONFIGURATION_ERROR;
     USHORT Type = 0, Rev = 0;
     Status = SwBatRead16(Dev->Pd, BM_FW_TYPE, &Type);
@@ -912,8 +916,7 @@ VOID SwBatEvtTimer(WDFTIMER Timer)
 
 /* ------------------------------------------------------------------- PnP */
 
-#ifdef SWITCH_B01_BATTERY
-static NTSTATUS SwBatSelectB01Board(WDFDEVICE Device, PSWBAT_DEVICE Dev)
+static NTSTATUS SwBatSelectBoard(WDFDEVICE Device, PSWBAT_DEVICE Dev)
 {
     WDFKEY Key;
     DECLARE_CONST_UNICODE_STRING(Name, L"PdBoard");
@@ -925,6 +928,11 @@ static NTSTATUS SwBatSelectB01Board(WDFDEVICE Device, PSWBAT_DEVICE Dev)
     Status = WdfRegistryQueryULong(Key, &Name, &Dev->PdBoard);
     WdfRegistryClose(Key);
     if (!NT_SUCCESS(Status)) return Status;
+#ifdef SWITCH_B01_BATTERY
+    if (Dev->PdBoard!=SwBatIowa && Dev->PdBoard!=SwBatAula) return STATUS_DEVICE_CONFIGURATION_ERROR;
+#else
+    if (Dev->PdBoard!=SwBatErista && Dev->PdBoard!=SwBatLite) return STATUS_DEVICE_CONFIGURATION_ERROR;
+#endif
     for (ULONG i=0;i<2;++i) {
         PHYSICAL_ADDRESS Address; Address.QuadPart=Physical[i];
         PULONG Map=MmMapIoSpace(Address,sizeof(ULONG),MmNonCached);
@@ -936,7 +944,6 @@ static NTSTATUS SwBatSelectB01Board(WDFDEVICE Device, PSWBAT_DEVICE Dev)
     SwBatTrace(L"BatteryBoard", Dev->PdBoard);
     return STATUS_SUCCESS;
 }
-#endif
 
 NTSTATUS SwBatEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIST Translated)
 {
@@ -944,10 +951,11 @@ NTSTATUS SwBatEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIS
     ULONG Count = WdfCmResourceListGetCount(Translated), Index;
     UNREFERENCED_PARAMETER(Raw);
 
-#ifdef SWITCH_B01_BATTERY
-    NTSTATUS BoardStatus=SwBatSelectB01Board(Device,Dev);
+    NTSTATUS BoardStatus=SwBatSelectBoard(Device,Dev);
     if (!NT_SUCCESS(BoardStatus)) return BoardStatus;
-#endif
+    Dev->Stopping=TRUE;
+    RtlZeroMemory(&Dev->BoardCharge,sizeof(Dev->BoardCharge));
+    Dev->BoardCharge.Hold=TRUE;
     Dev->Connections = 0;
     for (Index = 0; Index < Count; ++Index) {
         PCM_PARTIAL_RESOURCE_DESCRIPTOR Desc = WdfCmResourceListGetDescriptor(Translated, Index);
@@ -1007,6 +1015,7 @@ NTSTATUS SwBatEvtSelfManagedIoInit(WDFDEVICE Device)
     SwBatTrace(L"OpenChargerStatus", (ULONG)Status);    /* not fatal: unknown = on battery */
 
     WdfWaitLockAcquire(Dev->Lock, NULL);
+    (VOID)SwBatConfigureChargePolicy(Dev);
     Status = SwBatReadStatus(Dev, &First);
     if (NT_SUCCESS(Status)) {
         Dev->Last = First;
@@ -1090,10 +1099,19 @@ NTSTATUS SwBatEvtSelfManagedIoRestart(WDFDEVICE Device)
 {
     PSWBAT_DEVICE Dev = SwBatGetDevice(Device);
     WdfWaitLockAcquire(Dev->Lock, NULL);
+    // ReleaseHardware closes resource-hub targets on stop/rebalance. KMDF may
+    // call Restart rather than the first-time Init for the next D0 epoch.
+    NTSTATUS OpenStatus=Dev->Gauge?STATUS_SUCCESS:SwBatOpenTarget(Device,Dev->GaugeId,&Dev->Gauge);
+    if(!NT_SUCCESS(OpenStatus)){WdfWaitLockRelease(Dev->Lock);return OpenStatus;}
+    if(!Dev->Charger)(VOID)SwBatOpenTarget(Device,Dev->ChargerId,&Dev->Charger);
+    if(Dev->Connections>=3 && Dev->Charger && !Dev->Pd)
+        (VOID)SwBatOpenTarget(Device,Dev->PdId,&Dev->Pd);
     /* Keep gauge reporting available if the optional charger is inaccessible;
      * ChargePolicyStatus records the failure instead of claiming it applied.
      */
     (VOID)SwBatConfigureChargePolicy(Dev);
+    Dev->BoardCharge.SampleTime=0;
+    (VOID)SwBatUpdateBoardCharge(Dev);
     Dev->Stopping = FALSE;
     if (Dev->Timer != NULL) WdfTimerStart(Dev->Timer, WDF_REL_TIMEOUT_IN_MS(POLL_MS));
     if (Dev->Pd != NULL && Dev->UsbcTimer != NULL) {
@@ -1125,6 +1143,15 @@ NTSTATUS SwBatEvtSelfManagedIoSuspend(WDFDEVICE Device)
     if (Dev->UsbcTimer != NULL) {
         WdfTimerStop(Dev->UsbcTimer, TRUE);
     }
+#ifdef SWITCH_BOARD_CHARGING
+    WdfWaitLockAcquire(Dev->Lock,NULL);
+    // Thermal policy is not sampled in Dx. Hold battery charging while
+    // preserving the external input path; D0 takes a fresh gauge sample.
+    NTSTATUS ChargeStatus=SwBatChargeHold(Dev,STATUS_SUCCESS);
+    Dev->BoardCharge.SampleTime=0;
+    WdfWaitLockRelease(Dev->Lock);
+    SwBatTrace(L"BoardChargeSuspendStatus",(ULONG)ChargeStatus);
+#endif
 #ifdef SWITCH_B01_BATTERY
     if (Dev->PdIrqWork) WdfWorkItemFlush(Dev->PdIrqWork);
 #endif
@@ -1145,9 +1172,13 @@ NTSTATUS SwBatEvtSelfManagedIoSuspend(WDFDEVICE Device)
     WdfWaitLockAcquire(Dev->Lock, NULL);
     NTSTATUS Status = SwBatB01StopPd(Dev);
     WdfWaitLockRelease(Dev->Lock);
-    return Status;
+    return NT_SUCCESS(Status)?ChargeStatus:Status;
+#else
+#ifdef SWITCH_BOARD_CHARGING
+    return ChargeStatus;
 #else
     return STATUS_SUCCESS;
+#endif
 #endif
 }
 
@@ -1161,6 +1192,22 @@ VOID SwBatEvtSelfManagedIoCleanup(WDFDEVICE Device)
     }
     WdfWaitLockRelease(Dev->ClassLock);
 }
+
+#ifndef SWITCH_B01_BATTERY
+static NTSTATUS SwBatReleaseHardware(WDFDEVICE Device,WDFCMRESLIST Resources)
+{
+    PSWBAT_DEVICE Dev=SwBatGetDevice(Device);
+    UNREFERENCED_PARAMETER(Resources);
+    WdfWaitLockAcquire(Dev->Lock,NULL);
+    Dev->Stopping=TRUE;
+    WDFIOTARGET *Targets[]={&Dev->Gauge,&Dev->Charger,&Dev->Pd};
+    for(ULONG I=0;I<RTL_NUMBER_OF(Targets);++I)if(*Targets[I]){
+        WdfIoTargetClose(*Targets[I]);WdfObjectDelete(*Targets[I]);*Targets[I]=NULL;
+    }
+    WdfWaitLockRelease(Dev->Lock);
+    return STATUS_SUCCESS;
+}
+#endif
 
 VOID SwBatEvtIoDeviceControl(WDFQUEUE Queue, WDFREQUEST Request, size_t OutputBufferLength, size_t InputBufferLength, ULONG IoControlCode)
 {
@@ -1287,6 +1334,8 @@ NTSTATUS SwBatEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     Pnp.EvtDeviceD0Entry = SwBatB01D0Entry;
     Pnp.EvtDeviceD0Exit = SwBatB01D0Exit;
     Pnp.EvtDeviceReleaseHardware = SwBatB01Release;
+#else
+    Pnp.EvtDeviceReleaseHardware = SwBatReleaseHardware;
 #endif
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &Pnp);
     Status = WdfDeviceInitAssignWdmIrpPreprocessCallback(DeviceInit,

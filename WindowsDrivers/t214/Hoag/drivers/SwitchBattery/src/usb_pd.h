@@ -19,8 +19,11 @@ static inline int SwBatUsesMarikoPd(unsigned board)
 
 static inline int SwBatBoardMatches(unsigned board, unsigned hidrev, unsigned odm4)
 {
+    if (board == SwBatErista)
+        return (hidrev & 0xfff0u) == 0x2110u && (odm4 & 0xf0104u) == 4u;
     if ((hidrev & 0xfff0u) != 0x2120u) return 0;
-    return (board == SwBatIowa && (odm4 & 0xf0104u) == 0x10000u) ||
+    return (board == SwBatLite && (odm4 & 0xf0104u) == 0x20000u) ||
+           (board == SwBatIowa && (odm4 & 0xf0104u) == 0x10000u) ||
            (board == SwBatAula && (odm4 & 0xf0104u) == 0x40000u);
 }
 

@@ -47,6 +47,10 @@ static NTSTATUS SwBatApplyChargeLimit(PSWBAT_DEVICE Dev, ULONG SocPercent)
     ULONG BandMin = 0, BandMax = 100;
     BOOLEAN NextInhibited;
     NTSTATUS Status;
+#ifdef SWITCH_BOARD_CHARGING
+    Status=SwBatUpdateBoardCharge(Dev);
+    if(!NT_SUCCESS(Status)) { Dev->LastLimitStatus=Status; return Status; }
+#endif
 
     if (!SwBatChargeLimitValid(Dev->ChargeLimit)) {
         Dev->ChargeLimit = SWBAT_CHARGE_LIMIT_HIGH;
@@ -95,6 +99,9 @@ static NTSTATUS SwBatApplyChargeLimit(PSWBAT_DEVICE Dev, ULONG SocPercent)
          * existing non-suspend inhibit across warm reboot, else allow charging
          * up to BandMax just like Noble soc_reg_reached_max = false. */
         NextInhibited = !Dev->SuspendChargeDisabled &&
+#ifdef SWITCH_BOARD_CHARGING
+                        !Dev->BoardCharge.PolicyDisabled &&
+#endif
                         ((Pwr & BQ_MODE_MASK) == BQ_MODE_DISABLED);
     }
 
@@ -111,6 +118,9 @@ static NTSTATUS SwBatApplyChargeLimit(PSWBAT_DEVICE Dev, ULONG SocPercent)
     Dev->ChargeInhibited = NextInhibited;
     Dev->ChargeLimitInitialized = TRUE;
     Dev->SuspendChargeDisabled = FALSE;
+#ifdef SWITCH_BOARD_CHARGING
+    Dev->BoardCharge.PolicyDisabled = FALSE;
+#endif
     Dev->LastLimitStatus = STATUS_SUCCESS;
     SwBatTrace(L"ChargeInhibited", Dev->ChargeInhibited);
     SwBatTrace(L"ChargeLimitStatus", (ULONG)STATUS_SUCCESS);

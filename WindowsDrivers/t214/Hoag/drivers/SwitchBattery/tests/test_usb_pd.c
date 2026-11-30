@@ -36,6 +36,10 @@ int main(void)
         check(board,9000,3000,0,500);
         check(board,20000,3000,3000,500);
     }
+    assert(SwBatBoardMatches(SwBatErista,0x2111,0xfc));
+    assert(SwBatBoardMatches(SwBatLite,0x2121,0x200f8));
+    assert(!SwBatBoardMatches(SwBatErista,0x2120,4));
+    assert(!SwBatBoardMatches(SwBatLite,0x2120,0x20100));
     assert(SwBatBoardMatches(SwBatIowa,0x2121,0x104f8));
     assert(SwBatBoardMatches(SwBatAula,0x2120,0x40000));
     assert(!SwBatBoardMatches(SwBatIowa,0x2120,0x20000));
