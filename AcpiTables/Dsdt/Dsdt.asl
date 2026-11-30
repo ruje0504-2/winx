@@ -19,10 +19,10 @@
 #if defined(SWITCH_WIFI_RUNTIME) || defined(SWITCH_WIFI_ERISTA)
 #include "../../WindowsDrivers/t214/Hoag/drivers/SwitchWifi/platform/tegra_resources.h"
 #endif
-#ifdef SWITCH_OLED_GPU
+#if defined(SWITCH_OLED_GPU) || defined(SWITCH_IOWA_GPU)
 #include "../../Platforms/Switch/SwitchBoardRegisters.h"
 #endif
-#if defined(SWITCH_LITE_GPU) || defined(SWITCH_OLED_GPU)
+#if defined(SWITCH_LITE_GPU) || defined(SWITCH_OLED_GPU) || defined(SWITCH_IOWA_GPU)
 #include "../../WindowsDrivers/t214/Hoag/drivers/TegraGpu/platform/t214_resources.h"
 #endif
 

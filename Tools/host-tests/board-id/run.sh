@@ -24,7 +24,7 @@ for profile in ICOSA IOWA HOAG AULA GENERIC QEMU; do
         *)     continue ;;
     esac
     cc -std=c11 -Wall -Wextra -Werror -fshort-wchar -I"$EDK2_ROOT/MdePkg/Include" \
-       -I"$EDK2_ROOT/MdePkg/Include/AArch64" "$@" test_handoff.c \
+       -I"$EDK2_ROOT/MdePkg/Include/AArch64" -I../../../Include "$@" test_handoff.c \
        ../../../Library/PlatformBootManagerLib/GpuHandoff.c \
        ../../../Drivers/GpuHandoffApp/GpuHandoffApp.c -o "$tmp/handoff"
     "$tmp/handoff"

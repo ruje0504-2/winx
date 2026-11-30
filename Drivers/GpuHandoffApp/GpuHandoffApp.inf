@@ -21,6 +21,7 @@
 
 [Packages]
   MdePkg/MdePkg.dec
+  NintendoSwitchPkg/NintendoSwitch.dec
 
 [LibraryClasses]
   UefiApplicationEntryPoint
@@ -29,6 +30,7 @@
   BaseLib
   BaseMemoryLib
   IoLib
+  I2cLib
 
 [Protocols]
   gEfiShellParametersProtocolGuid

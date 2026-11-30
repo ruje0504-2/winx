@@ -1,0 +1,30 @@
+// Iowa render resources use the existing T210B01 GPU contract.
+// Windows obtains the GPU rail through the installed board provider.
+        Device (GPU0)
+        {
+            Name (_HID, T214_GPU_ACPI_ID)
+            Name (_UID, Zero)
+            Name (_CLS, Package () { 0x03, 0x02, Zero })
+            Name (_CRS, ResourceTemplate ()
+            {
+#include "../../GpuWindowsResources.asl"
+                Memory32Fixed (ReadWrite, T214_GPU_LIC_BASE, T214_GPU_LIC_SIZE)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { T214_GPU_STALL_GSI }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { T214_GPU_NONSTALL_GSI }
+            })
+
+            OperationRegion (HREG, SystemMemory, WINX_APB_MISC_GP_HIDREV, 4)
+            Field (HREG, DWordAcc, NoLock, Preserve) { HREV, 32 }
+            OperationRegion (OREG, SystemMemory, WINX_FUSE_ODM4_ADDRESS, 4)
+            Field (OREG, DWordAcc, NoLock, Preserve) { ODM4, 32 }
+            Method (_STA, 0, NotSerialized)
+            {
+                If (LNotEqual (And (HREV, WINX_HIDREV_CHIP_MAJOR), WINX_HIDREV_T210B01)) {
+                    Return (Zero)
+                }
+                If (LEqual (And (ODM4, WINX_ODM4_TYPE_MASK), WINX_ODM4_IOWA)) {
+                    Return (0x0F)
+                }
+                Return (Zero)
+            }
+        }

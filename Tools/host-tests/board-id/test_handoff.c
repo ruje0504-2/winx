@@ -14,7 +14,9 @@ extern VOID PlatformGpuHandoffBeforeBoot (VOID);
 extern EFI_STATUS EFIAPI UefiMain (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable);
 
 static UINT32 mHid, mOdm;
-static unsigned mGpuReads, mEvents;
+static unsigned mGpuReads, mEvents, mPmicReads;
+static UINT32 mOdm28;
+static BOOLEAN mBusOn = TRUE, mPmicFails;
 static EFI_EVENT_NOTIFY mNotify;
 static CHAR16 *mArgs[] = { L"GpuHandoff", L"-fix" };
 static EFI_SHELL_PARAMETERS_PROTOCOL mParams = { .Argv = mArgs, .Argc = 1 };
@@ -24,6 +26,9 @@ UINT32 EFIAPI MmioRead32 (UINTN Address)
 {
   if (Address == WINX_APB_MISC_GP_HIDREV) return mHid;
   if (Address == WINX_FUSE_ODM4_ADDRESS) return mOdm;
+  if (Address == 0x60006014) return mBusOn ? (1u << 15) : 0;
+  if (Address == 0x60006008) return 0;
+  if (Address == 0x7000FA40) return mOdm28;
   ++mGpuReads;
   switch (Address) {
     case GH_CAR_RESET_X: return GH_GPU_GATE;
@@ -31,6 +36,21 @@ UINT32 EFIAPI MmioRead32 (UINTN Address)
     case GH_CAR_CLOCK_X: return 0;
     default: assert (0); return 0;
   }
+}
+
+int i2c_xfer_packet (UINT32 Bus, UINT32 Address, CONST UINT8 *Tx, UINT32 TxBytes,
+                     UINT8 *Rx, UINT32 RxBytes)
+{
+  assert (Bus == 4 && TxBytes == 1 && RxBytes == 1 && Tx && Rx);
+  if (EXPECTED_BOARD == WinxSwitchBoardIcosa) {
+    assert ((Address == 0x1C && *Tx < 6) || (Address == 0x3C && *Tx == 0x3C));
+  } else {
+    assert (Address == (mOdm28 & 1 ? 0x33u : 0x31u));
+    assert (*Tx == 6 || *Tx == 0x23);
+  }
+  ++mPmicReads;
+  *Rx = 0;
+  return !mPmicFails;
 }
 
 UINT32 EFIAPI MmioWrite32 (UINTN Address, UINT32 Value)
@@ -105,6 +125,18 @@ int main (void)
   mNotify (&mEvents, NULL);
   assert (mGpuReads > prior);
 #endif
+  mParams.Argc = 2;
+  mArgs[1] = L"-pmic";
+  assert (UefiMain (NULL, NULL) == EFI_SUCCESS);
+  assert (mPmicReads == (EXPECTED_BOARD == WinxSwitchBoardIcosa ? 7u : 2u));
+  unsigned reads = mPmicReads;
+  mBusOn = FALSE;
+  assert (UefiMain (NULL, NULL) == EFI_NOT_READY && mPmicReads == reads);
+  mBusOn = TRUE;
+  mOdm28 = 1;
+  assert (UefiMain (NULL, NULL) == EFI_SUCCESS);
+  mPmicFails = TRUE;
+  assert (UefiMain (NULL, NULL) == EFI_DEVICE_ERROR);
   puts ("board-specific EFI hand-off passed");
   return 0;
 }

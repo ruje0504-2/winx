@@ -1,6 +1,9 @@
 #if defined(SWITCH_LITE_GPU) || defined(SWITCH_LITE_DISPLAY)
 #include "../../../Platforms/Switch/t214/Hoag/Acpi/Windows.asl"
 #endif
+#if defined(SWITCH_IOWA_GPU) && defined(SWITCH_BOARD_IOWA)
+#include "../../../Platforms/Switch/t214/Iowa/Acpi/Windows.asl"
+#endif
 #if defined(SWITCH_OLED_GPU) && defined(SWITCH_BOARD_AULA)
 #include "../../../Platforms/Switch/t214/Aula/Acpi/Windows.asl"
 #endif
