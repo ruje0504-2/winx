@@ -829,7 +829,11 @@
   MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
   MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatformDxe.inf
   MdeModulePkg/Universal/Acpi/BootGraphicsResourceTableDxe/BootGraphicsResourceTableDxe.inf
+!ifdef SWITCH_JOYCON
+  NintendoSwitchPkg/AcpiTables/AcpiTablesJoyCon.inf
+!else
   NintendoSwitchPkg/AcpiTables/AcpiTables.inf
+!endif
 
   # Drivers
   NintendoSwitchPkg/Drivers/SidebandButtonDxe/SidebandButtonDxe.inf

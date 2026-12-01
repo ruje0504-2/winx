@@ -15,7 +15,10 @@ shared PLLP, CPU/EMC rates, PMIC settings, USB-C VBUS or VCONN. The Windows
 driver owns each charge-enable pin through GpioClx; stopping releases its
 output after requesting low. Existing pull-down pad configuration then keeps
 charging disabled. UART-B debug serial is rejected and legacy UAR2 is hidden
-only for this profile to avoid a second owner.
+only for this profile to avoid a second owner. The profile also excludes the
+old DBG2 table that names UART-B independently of UAR2's `_STA`. Its ACPI
+package reuses every common table source; only `Dbg2.aslc` is omitted. Lite
+and profiles without detachable rails retain their existing table package.
 
 | Rail | UART / interrupt | Detect-enable TX / detect | Charge enable |
 | --- | --- | --- | --- |
