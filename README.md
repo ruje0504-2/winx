@@ -4,6 +4,29 @@
 
 WinX provides UEFI firmware, ACPI tables and Hekate microSD boot profiles for Windows 11 ARM64. The original Nintendo Switch (T210/Icosa) and Switch Lite (T214/Hoag) have separate board-driver trees. [Icosa drivers](WindowsDrivers/t210/Icosa/README.md) · [Hoag drivers](WindowsDrivers/t214/Hoag/README.md) · [Board profiles](docs/switch-model-source-layout-ja.md)
 
+## Four-board source integration
+
+The four-board firmware and Windows driver preparation is now included in this
+branch, including the 23 implementation commits through `e8e7323`. Shared
+SwitchFan + SPB code supplies the preferred power path; the existing SwBatt
+route remains a separately selected alternative. Icosa uses MAX77621 and
+MAX77620 GPIO6; Iowa, Hoag and Aula retain their actual board identities and
+source-qualified B01 branches.
+
+| Model | Integrated preparation | Hardware status of this WinX update |
+| --- | --- | --- |
+| Initial Switch / Icosa | Retail board detection, SMBIOS, T210 GPU power backend, opt-in panel/dock resources and detachable-rail input | Corresponding firmware and driver combination awaits Icosa validation |
+| Revised Switch / Iowa | B01 GPU rail, battery/charging, USB-C/BM92, XUSB/UPHY, audio, opt-in panel/dock and detachable-rail input | Awaits Iowa validation |
+| Switch Lite / Hoag | Shared driver fixes with separate Lite SIO/display configuration and retained existing entry points | Existing GPU stack was accepted using the prior installed WinX/peripheral combination; this new firmware package was not installed in that trial |
+| OLED / Aula | B01 GPU rail, battery/charging, USB-C/BM92, audio, dock resources and detachable-rail input; companion Mesa supplies the OLED DCS brightness implementation | Awaits Aula validation; Tsunami714a's separate OLED results remain attributed contributor evidence |
+
+The published source is preparation, not a newly selected firmware baseline.
+Earlier target-build and model results apply to their recorded revisions; the
+latest teardown fixes and remaining IRQ/wake work are described in the
+[integration record](docs/four-board-source-20261130.md), along with candidate
+INF versions and the distinction from installed Lite drivers. No new build or
+test was run for this publication at the requester's direction.
+
 <a id="hardware-status"></a>
 
 ## Switch Lite hardware status
@@ -15,7 +38,7 @@ WinX firmware and board drivers. Its exact installed-file receipt confirms
 **SwitchAudio 1.0.0.11** (`oem4.inf`) and **Wi-Fi 0.5.8.0** (`oem5.inf`) at Code 0.
 The remaining versioned rows below retain their dated earlier observations;
 they are not a fresh inventory of every peripheral. The four-board WinX
-expansion is a separate local candidate and was not installed in this GPU trial.
+expansion is published source preparation and was not installed in this GPU trial.
 [Accepted GPU and peripheral hashes](https://github.com/ruje0504-2/mesa-switch-woa/blob/d6672c8042911cfac4ce0465896e3093f73f5ab4/tegra-x1-wddm/docs/four-board-lite-20261130/permanent-permission.json).
 
 | Feature | Result on the tested Lite |
@@ -68,7 +91,7 @@ Source is grouped by Switch hardware code name (`Platforms/Switch/t210/Icosa/` a
 
 ## Credits
 
-Also referenced for this revision: [hayato41200/Windows-for-Switch-Drivers](https://github.com/hayato41200/Windows-for-Switch-Drivers), [steck0714/Windows-for-Switch-Drivers](https://github.com/steck0714/Windows-for-Switch-Drivers), [ruje0504-2/Winx](https://github.com/ruje0504-2/Winx), [ruje0504-2/mesa-switch-woa](https://github.com/ruje0504-2/mesa-switch-woa), [DanilKhmyrov/windows-switch](https://github.com/DanilKhmyrov/windows-switch) and [brunostjohn/ios-on-switch-lmao](https://github.com/brunostjohn/ios-on-switch-lmao).
+Also referenced for this revision: [hayato41200/Windows-for-Switch-Drivers](https://github.com/hayato41200/Windows-for-Switch-Drivers), [steck0714/Windows-for-Switch-Drivers](https://github.com/steck0714/Windows-for-Switch-Drivers), [ruje0504-2/Winx](https://github.com/ruje0504-2/Winx), [ruje0504-2/mesa-switch-woa](https://github.com/ruje0504-2/mesa-switch-woa), [DanilKhmyrov/windows-switch](https://github.com/DanilKhmyrov/windows-switch) , [Tsunami714a](https://github.com/Tsunami714a) for the OLED adaptation/resources and contributed reports, and [brunostjohn/ios-on-switch-lmao](https://github.com/brunostjohn/ios-on-switch-lmao).
 
 WinX builds on [NintendoSwitchPkg](https://github.com/steck0714/NintendoSwitchPkg) and [EDK II](https://github.com/tianocore/edk2), with the [Lumia950XLPkg](https://github.com/WOA-Project/Lumia950XLPkg) build workflow. Boot and board support draw on [Hekate](https://github.com/CTCaer/hekate), [Switchroot](https://switchroot.org/), [Switch-Linux device trees](https://github.com/shinyquagsire23/Switch-Linux), hayato41200’s [Windows-for-Switch firmware](https://github.com/hayato41200/Windows-for-Switch) and T210 driver snapshot, and the T214 Hoag driver snapshot from [ruje0504-2/Windows-for-Switch-Drivers](https://github.com/ruje0504-2/Windows-for-Switch-Drivers) at local source revision `ebdddd8`. The separately licensed GM20B diagnostic experiment retains its own notices.
 
