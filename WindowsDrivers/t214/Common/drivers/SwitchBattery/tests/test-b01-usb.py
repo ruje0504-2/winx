@@ -170,7 +170,8 @@ int main(void){
   reset();fail_at=n;fail_after=after;NTSTATUS s=SwBatB01D0Entry(&dev,0);assert(s<0);
   fail_at=0;assert(SwBatB01StopPd(&dev)==0);assert(!dev.PdSupplyOwned&&!dev.PdSaved&&!vbus.pin&&!vconn.pin);assert(pd.word[BM_CONFIG1]==0xe123&&pd.word[BM_VENDOR_CONFIG]==0x4567);
  }
- reset();start();assert(SwBatSetBqMode(&dev,BQ_MODE_OTG)==0);dev.Usbc=UsbcHost;fail_always=1;assert(SwBatB01StopPd(&dev)<0&&dev.PdSupplyOwned&&vbus.pin&&vconn.pin);assert(SwBatB01Release(&dev,&l)<0);fail_always=0;assert(SwBatB01StopPd(&dev)==0);
+ reset();start();assert(SwBatSetBqMode(&dev,BQ_MODE_OTG)==0);dev.Usbc=UsbcHost;fail_always=1;assert(SwBatB01StopPd(&dev)<0&&dev.PdSupplyOwned&&vbus.pin&&vconn.pin);assert(SwBatB01Release(&dev,&l)<0);assert(closes==4&&!dev.Charger&&!dev.Pd&&!dev.VbusSupply&&!dev.VconnSupply&&!dev.PdInterrupt);
+ fail_always=0;l=resources(2,1);assert(SwBatB01PrepareResources(&dev,&l,&l)==0);assert(SwBatB01D0Entry(&dev,0)==0);assert(SwBatB01D0Exit(&dev,3)==0);assert(SwBatB01Release(&dev,&l)==0);
  reset();start();pd.word[2]=0x8001;assert(SwBatB01PdIsr(dev.PdInterrupt,0));assert(dev.PdAlerts==0x8001&&pd.word[2]==0);
  fail_always=1;assert(SwBatB01PdIsr(dev.PdInterrupt,0)&&dev.PdIrqFault&&queued);WdfWorkItemFlush(dev.PdIrqWork);assert(masked==1);
  unsigned ops=operations;assert(SwBatB01PdIsr(dev.PdInterrupt,0));assert(operations==ops&&!queued);

@@ -222,6 +222,7 @@ static NTSTATUS SwBatB01D0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Target)
 static NTSTATUS SwBatB01Release(WDFDEVICE Device, WDFCMRESLIST Resources)
 {
     PSWBAT_DEVICE Dev = SwBatGetDevice(Device);
+    NTSTATUS Status=STATUS_SUCCESS;
     UNREFERENCED_PARAMETER(Resources);
     // Interrupts are disconnected and SelfManagedIo is drained before this.
     if (Dev->PdIrqWork) WdfWorkItemFlush(Dev->PdIrqWork);
@@ -232,11 +233,15 @@ static NTSTATUS SwBatB01Release(WDFDEVICE Device, WDFCMRESLIST Resources)
 #endif
     ) {
         SwBatTrace(L"UsbcReleaseOwnershipFault",1);
-        return STATUS_DEVICE_HARDWARE_ERROR;
+        Status=STATUS_DEVICE_HARDWARE_ERROR;
     }
     WDFIOTARGET *Targets[]={&Dev->Gauge,&Dev->Charger,&Dev->Pd,&Dev->VbusSupply,&Dev->VconnSupply};
     for (ULONG I=0;I<RTL_NUMBER_OF(Targets);++I) if (*Targets[I]) {
         WdfIoTargetClose(*Targets[I]);WdfObjectDelete(*Targets[I]);*Targets[I]=NULL;
     }
-    return STATUS_SUCCESS;
+    // ReleaseHardware is terminal for these translated resources, even when
+    // D0Exit could not restore the hardware. Close every target; the saved
+    // scalar ownership state still makes a rebalance reconcile in D0Entry.
+    // The diagnostic survives removal; never turn a failed restore into OK.
+    return Status;
 }

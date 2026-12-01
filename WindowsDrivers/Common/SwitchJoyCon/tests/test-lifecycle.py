@@ -22,7 +22,7 @@ def function(name):
         end += 1
     return source[match.start():end]
 
-names = ['ReadReg', 'WriteReg', 'NowMs', 'Submit', 'Receive', 'Enable', 'Disable',
+names = ['GpioIo', 'ReadReg', 'WriteReg', 'NowMs', 'Submit', 'Receive', 'Enable', 'Disable',
          'Quiesce', 'UartInit', 'Online', 'Retry', 'Detect', 'Transmit', 'Pump',
          'RailPowerOff', 'EnterD0', 'Start', 'SleepRail', 'Stop', 'ExitD0', 'Release', 'Prepare']
 types = source[source.index('enum { Data='):source.index('static UCHAR InputDescriptor')]

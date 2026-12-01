@@ -22,6 +22,17 @@ typedef struct {int Type;unsigned Flags;union {
 typedef struct {unsigned Count;CM_PARTIAL_RESOURCE_DESCRIPTOR R[12];} RESOURCES,*WDFCMRESLIST;
 typedef struct {UCHAR reportId;PUCHAR reportBuffer;ULONG reportBufferLen;} HID_XFER_PACKET;
 typedef int VHF_CONFIG;
+typedef size_t ULONG_PTR;
+typedef struct {void *p;size_t n;} WDF_MEMORY_DESCRIPTOR;
+typedef struct {int timeout;} WDF_REQUEST_SEND_OPTIONS;
+#define WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(d,p,n) (*(d)=(WDF_MEMORY_DESCRIPTOR){(p),(n)})
+#define WDF_REQUEST_SEND_OPTIONS_INIT(o,f) ((o)->timeout=0)
+#define WDF_REQUEST_SEND_OPTIONS_SET_TIMEOUT(o,t) ((o)->timeout=(t))
+#define WDF_REQUEST_SEND_OPTION_TIMEOUT 1
+#define IOCTL_GPIO_WRITE_PINS 1
+#define IOCTL_GPIO_READ_PINS 2
+#define STATUS_DEVICE_NOT_READY -7
+#define STATUS_DEVICE_HARDWARE_ERROR -8
 #define VHF_CONFIG_INIT(c,d,n,p) do{*(c)=1;(void)(d);(void)(n);(void)(p);}while(0)
 #define C_ASSERT(x) _Static_assert(x,#x)
 #define WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(t,n) static t *n(void *p){return p;}
@@ -89,14 +100,25 @@ static VOID ClosePin(JC_PORT *P,unsigned Pin)
     pins[P->Index][Pin].Live=0;P->Gpio[Pin]=NULL;
     if(Pin==ChargePin)charging[P->Index]=0; // Actual driver releases OE, pad has pull-down.
 }
-static NTSTATUS GpioIo(JC_PORT *P,unsigned Pin,UCHAR *Value)
+static int bad_echo,short_io;
+static NTSTATUS WdfIoTargetSendIoctlSynchronously(WDFIOTARGET Target,void *Request,ULONG Ioctl,
+    WDF_MEMORY_DESCRIPTOR *In,WDF_MEMORY_DESCRIPTOR *Out,WDF_REQUEST_SEND_OPTIONS *Options,ULONG_PTR *Bytes)
 {
+    (void)Request;JC_PORT *P=NULL;unsigned Pin=0;
+    for(unsigned i=0;i<2;++i)for(unsigned j=0;j<3;++j)if(Target==&pins[i][j]){P=&device.Port[i];Pin=j;}
+    assert(P&&Options->timeout==30&&Out&&Out->n==1);
+    UCHAR *Value=Out->p;
+    if(Pin==ChargePin){assert(Ioctl==IOCTL_GPIO_WRITE_PINS&&In&&In->n==1);*Value=*(UCHAR*)In->p;}
+    else assert(Ioctl==IOCTL_GPIO_READ_PINS&&!In);
+    *Bytes=short_io?0:1;
     assert(P->Gpio[Pin]);int fail=injected();time_ms+=2;
     if(fail&&!after)return STATUS_IO_TIMEOUT;
     if(Pin==ChargePin)charging[P->Index]=*Value;
     else *Value=0; // Attached, active-low. Never used as a live UART test.
+    if(bad_echo)*Value^=1;
     return fail?STATUS_IO_TIMEOUT:STATUS_SUCCESS;
 }
+static VOID Trace(JC_DEVICE *D){assert(D==&device);}
 static ULONG read_register(volatile ULONG *address)
 {
     for(unsigned i=0;i<2;++i)if(address>=regs[i]&&address<regs[i]+16){
@@ -144,6 +166,8 @@ static VOID MmUnmapIoSpace(PVOID p,ULONG n){assert(n==0x40&&(p==regs[0]||p==regs
 static UCHAR InputDescriptor[]={1};
 static NTSTATUS Release(WDFDEVICE Device,WDFCMRESLIST Translated);
 @FUNCTIONS@
+static NTSTATUS shutdown(WDFDEVICE D,WDFCMRESLIST R)
+{NTSTATUS s=Stop(D,0);if(!NT_SUCCESS(s))return s;s=ExitD0(D,0);NTSTATUS release=Release(D,R);return NT_SUCCESS(s)?release:s;}
 
 static VOID setup(void)
 {
@@ -151,7 +175,7 @@ static VOID setup(void)
     memset(charging,0,sizeof(charging));memset(clocked,0,sizeof(clocked));memset(tx_input,0,sizeof(tx_input));
     device.Device=&device;device.Timer=&device.Timer;board_id=0x4A430002;steps=fail_at=after=0;
     registers_read=registers_written=map_count=unmaps=0;claimed=vhf_live=timer_stopped=0;
-    fail_report=0;report_count=0;time_ms=100;
+    fail_report=bad_echo=short_io=0;report_count=0;time_ms=100;
     for(unsigned i=0;i<2;++i){JC_PORT *p=&device.Port[i];p->Device=&device;p->Index=i;
         irq[i].Port=p;p->Interrupt=&irq[i];regs[i][Lsr]=0x60;
         for(unsigned j=0;j<3;++j){pins[i][j].P=p;pins[i][j].Pin=j;}}
@@ -196,32 +220,39 @@ int main(void)
     CHECK(ExitD0(&device,0)==0);clean();unsigned old_reads=registers_read;
     CHECK(!Receive(device.Port[0].Interrupt,0));CHECK(Disable(device.Port[0].Interrupt,&device)==0);CHECK(old_reads==registers_read);
     CHECK(EnterD0(&device,0)==0);CHECK(device.Port[0].State==NeedDetect&&device.Port[0].Link.phase==JcOff);
-    CHECK(Release(&device,&r)==0&&map_count==0&&!vhf_live);clean();
+    CHECK(shutdown(&device,&r)==0&&map_count==0&&!vhf_live);clean();
     // Every startup boundary failure cleans partial power/GPIO ownership.
     for(unsigned mode=0;mode<2;++mode)for(unsigned f=1;f<=entry_steps;++f){
         setup();CHECK(Prepare(&device,&r,&r)==0);steps=0;fail_at=f;after=mode;
-        CHECK(!NT_SUCCESS(EnterD0(&device,0)));fail_at=0;CHECK(Release(&device,&r)==0);clean();CHECK(map_count==0&&!vhf_live);
+        CHECK(!NT_SUCCESS(EnterD0(&device,0)));fail_at=0;CHECK(shutdown(&device,&r)==0);clean();CHECK(map_count==0&&!vhf_live);
     }
     // Unknown boards never touch clock/power; all actual IDs are distinct.
     for(unsigned b=0;b<5;++b){setup();CHECK(Prepare(&device,&r,&r)==0);board_id=0x4A430000+b;
         NTSTATUS s=EnterD0(&device,0);CHECK(NT_SUCCESS(s)==(b==0||b==2||b==3));
         if(b==1||b==4)CHECK(!claimed&&registers_written==0);
-        CHECK(Release(&device,&r)==0);clean();}
-    // A failed shutdown receipt retains responsibility and mapped registers.
+        CHECK(shutdown(&device,&r)==0);clean();}
+    // Failed D0Exit retains a fault receipt, but Release must retire all OS resources.
     for(unsigned mode=0;mode<2;++mode){setup();CHECK(Prepare(&device,&r,&r)==0);CHECK(EnterD0(&device,0)==0);
-        fail_at=steps+3;after=mode;CHECK(!NT_SUCCESS(Release(&device,&r)));CHECK(device.Powered&&map_count==2);
-        fail_at=0;CHECK(Release(&device,&r)==0&&map_count==0);clean();}
+        CHECK(Stop(&device,0)==0);fail_at=steps+3;after=mode;CHECK(!NT_SUCCESS(ExitD0(&device,0)));CHECK(device.Powered);
+        unsigned calls=steps;CHECK(!NT_SUCCESS(Release(&device,&r)));CHECK(map_count==0&&!vhf_live&&steps==calls);
+        fail_at=0;CHECK(Prepare(&device,&r,&r)==0);CHECK(EnterD0(&device,0)==0);
+        CHECK(shutdown(&device,&r)==0);clean();}
+    // METHOD_BUFFERED GPIO write requires a same-size echo; validate the real helper.
+    for(unsigned bad=1;bad<=2;++bad){setup();CHECK(Prepare(&device,&r,&r)==0);CHECK(EnterD0(&device,0)==0);
+        bad_echo=bad==1;short_io=bad==2;UCHAR on=1;
+        CHECK(GpioIo(&device.Port[0],ChargePin,&on)==STATUS_DEVICE_DATA_ERROR);
+        bad_echo=short_io=0;CHECK(shutdown(&device,&r)==0);clean();}
     // Detection failure at each board/GPIO boundary cannot keep live input.
     for(unsigned mode=0;mode<2;++mode)for(unsigned f=1;f<=4;++f){
         setup();CHECK(Prepare(&device,&r,&r)==0);CHECK(EnterD0(&device,0)==0);
         steps=0;fail_at=f;after=mode;device.Port[0].Link.sample=true;
         Pump(&device.Port[0],time_ms);CHECK(device.Port[0].State==NeedDetect&&!device.Port[0].Link.sample&&!device.Port[0].Online);
-        fail_at=0;CHECK(Release(&device,&r)==0);clean();}
+        fail_at=0;CHECK(shutdown(&device,&r)==0);clean();}
     // Stuck CTS/TX is bounded, and partial/overlong writes are not success.
     setup();CHECK(Prepare(&device,&r,&r)==0);CHECK(EnterD0(&device,0)==0);
     JC_PORT *p=&device.Port[0];Pump(p,time_ms);time_ms=p->Due;Pump(p,time_ms);p->Link.sample=true;
     regs[0][Lsr]=0;Pump(p,time_ms);time_ms+=300;Pump(p,time_ms);CHECK(p->State==NeedDetect&&!p->Online&&!p->Link.sample);
-    UCHAR tx[64]={0};CHECK(!Transmit(p,tx,37));CHECK(Release(&device,&r)==0);clean();
+    UCHAR tx[64]={0};CHECK(!Transmit(p,tx,37));CHECK(shutdown(&device,&r)==0);clean();
     // Resource mismatch and rebalance use the new IDs, not stale handles.
     for(unsigned f=0;f<8;++f){setup();RESOURCES bad=resources();
         switch(f){case 0:bad.Count=9;break;case 1:bad.R[2]=bad.R[0];break;
@@ -230,10 +261,10 @@ int main(void)
         case 6:bad.R[0].u.Memory.Length=0x1000;break;case 7:bad.R[2].u.Memory.Start.QuadPart=0x70006300;break;}
         CHECK(!NT_SUCCESS(Prepare(&device,&bad,&bad))&&map_count==0);}
     for(unsigned f=1;f<=2;++f){setup();fail_at=f;CHECK(!NT_SUCCESS(Prepare(&device,&r,&r))&&map_count==0);}
-    setup();CHECK(Prepare(&device,&r,&r)==0);CHECK(Release(&device,&r)==0);
+    setup();CHECK(Prepare(&device,&r,&r)==0);CHECK(shutdown(&device,&r)==0);
     for(unsigned i=4;i<10;++i)r.R[i].u.Connection.IdLowPart+=1000;
     CHECK(Prepare(&device,&r,&r)==0&&device.Port[1].Connection[2].LowPart==1505);
-    CHECK(Release(&device,&r)==0);clean();
-    printf("PASS: %u production lifecycle controls; startup faults, detect/baud, neutral/retry, retained shutdown, suspend/restart and resources (host model only)\n",checks);
+    CHECK(shutdown(&device,&r)==0);clean();
+    printf("PASS: %u production lifecycle controls; startup faults, detect/baud, neutral/retry, terminal release after failed shutdown, GPIO echo, suspend/restart and resources (host model only)\n",checks);
     return 0;
 }

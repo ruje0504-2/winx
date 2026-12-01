@@ -113,15 +113,17 @@ static VOID ClosePin(JC_PORT *P,unsigned Pin)
 {if(P->Gpio[Pin]){WdfIoTargetClose(P->Gpio[Pin]);WdfObjectDelete(P->Gpio[Pin]);P->Gpio[Pin]=NULL;}}
 static NTSTATUS GpioIo(JC_PORT *P,unsigned Pin,UCHAR *Value)
 {
-    WDF_MEMORY_DESCRIPTOR Data;WDF_REQUEST_SEND_OPTIONS Options;ULONG_PTR Bytes=0;
+    WDF_MEMORY_DESCRIPTOR Data,Out;WDF_REQUEST_SEND_OPTIONS Options;ULONG_PTR Bytes=0;
+    UCHAR Echo=0xff;
     if(!P->Gpio[Pin])return STATUS_DEVICE_NOT_READY;
     WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&Data,Value,sizeof(*Value));
+    WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&Out,&Echo,sizeof(Echo));
     WDF_REQUEST_SEND_OPTIONS_INIT(&Options,WDF_REQUEST_SEND_OPTION_TIMEOUT);
     WDF_REQUEST_SEND_OPTIONS_SET_TIMEOUT(&Options,WDF_REL_TIMEOUT_IN_MS(30));
     NTSTATUS S=WdfIoTargetSendIoctlSynchronously(P->Gpio[Pin],NULL,
         Pin==ChargePin?IOCTL_GPIO_WRITE_PINS:IOCTL_GPIO_READ_PINS,
-        Pin==ChargePin?&Data:NULL,Pin==ChargePin?NULL:&Data,&Options,&Bytes);
-    if(NT_SUCCESS(S)&&Pin!=ChargePin&&Bytes!=sizeof(*Value))S=STATUS_DEVICE_DATA_ERROR;
+        Pin==ChargePin?&Data:NULL,Pin==ChargePin?&Out:&Data,&Options,&Bytes);
+    if(NT_SUCCESS(S)&&(Bytes!=sizeof(*Value)||(Pin==ChargePin&&Echo!=*Value)))S=STATUS_DEVICE_DATA_ERROR;
     return S;
 }
 static VOID Submit(JC_DEVICE *D)
@@ -312,7 +314,9 @@ static NTSTATUS EnterD0(WDFDEVICE Device,WDF_POWER_DEVICE_STATE Previous)
     if(!NT_SUCCESS(S))return S;
     if(BoardId!=0x4A430000&&BoardId!=0x4A430002&&BoardId!=0x4A430003)return STATUS_DEVICE_CONFIGURATION_ERROR;
     D->Board=BoardId&0xFF;
-    if(D->Powered){S=RailPowerOff(D);if(!NT_SUCCESS(S))return S;}
+    // JPWR owns only this ACPI device's UART lease. Reconcile a prior driver
+    // instance's incomplete removal before starting a new power epoch.
+    S=Board(D,0,NULL);if(!NT_SUCCESS(S))return S;D->Powered=FALSE;
     D->Powered=TRUE; // JPWR may partly execute even if its reply fails.
     S=Board(D,1,NULL);if(!NT_SUCCESS(S))goto Failure;
     for(unsigned I=0;I<2;++I){
@@ -371,8 +375,16 @@ static NTSTATUS ExitD0(WDFDEVICE Device,WDF_POWER_DEVICE_STATE Target)
 static NTSTATUS Release(WDFDEVICE Device,WDFCMRESLIST Translated)
 {
     JC_DEVICE *D=JcDevice(Device);UNREFERENCED_PARAMETER(Translated);
-    NTSTATUS S=RailPowerOff(D);
-    if(!NT_SUCCESS(S)&&D->Powered)return S;
+    // PnP has disconnected both IRQs. Shutdown belongs in D0Exit; Release
+    // must free every Prepare resource even after that shutdown failed.
+    WdfTimerStop(D->Timer,TRUE);D->Running=FALSE;
+    NTSTATUS S=D->Powered?STATUS_DEVICE_HARDWARE_ERROR:STATUS_SUCCESS;
+    for(unsigned I=0;I<2;++I){
+        D->Port[I].Online=FALSE;
+        for(unsigned Pin=0;Pin<3;++Pin)ClosePin(&D->Port[I],Pin);
+        if(!NT_SUCCESS(S))D->Port[I].LastError=S;
+    }
+    if(!NT_SUCCESS(S)){D->ReportedState=MAXULONG;Trace(D);}
     if(D->Vhf){VhfDelete(D->Vhf,TRUE);D->Vhf=NULL;}
     for(unsigned I=0;I<2;++I)if(D->Port[I].Uart){
         MmUnmapIoSpace((PVOID)D->Port[I].Uart,0x40);D->Port[I].Uart=NULL;
@@ -383,7 +395,7 @@ static NTSTATUS Prepare(WDFDEVICE Device,WDFCMRESLIST Raw,WDFCMRESLIST Translate
 {
     JC_DEVICE *D=JcDevice(Device);LARGE_INTEGER Uart[2]={{0},{0}},Id[6]={{0}};
     unsigned Memories=0,Irqs=0,Connections=0;
-    if(D->Powered||D->Port[0].Uart||D->Port[1].Uart)return STATUS_DEVICE_BUSY;
+    if(D->Port[0].Uart||D->Port[1].Uart)return STATUS_DEVICE_BUSY;
     if(WdfCmResourceListGetCount(Raw)!=WdfCmResourceListGetCount(Translated))return STATUS_DEVICE_CONFIGURATION_ERROR;
     for(ULONG I=0;I<WdfCmResourceListGetCount(Translated);++I){
         PCM_PARTIAL_RESOURCE_DESCRIPTOR R=WdfCmResourceListGetDescriptor(Raw,I),T=WdfCmResourceListGetDescriptor(Translated,I);

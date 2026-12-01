@@ -84,8 +84,12 @@ int main(){
  memset(regs,0,sizeof regs);pc->PowerChangeState({PowerDeviceD0});
  assert(g_Hw.Ready&&g_Hw.PowerEpoch==1&&writes==17&&dma_stops==2&&starts==1&&regs[0x840/4]==((0x840/4)^0x112233));
  pc->PowerChangeState({PowerDeviceD3});ape=0;writes=0;pc->PowerChangeState({PowerDeviceD0});assert(!g_Hw.Ready&&!writes);
+ ape=15;pc->PowerChangeState({PowerDeviceD0});assert(g_Hw.Ready&&writes==17);
  SaB01PowerDetach(nullptr);assert(!g_B01Power&&!pc&&r.refs==1);
- reset();assert(!SaB01PowerAttach(nullptr,&r));pc->PowerChangeState({PowerDeviceD3});fail_jack=true;pc->PowerChangeState({PowerDeviceD0});assert(!g_Hw.Ready);SaB01PowerDetach(nullptr);assert(r.refs==1);
+ reset();assert(!SaB01PowerAttach(nullptr,&r));pc->PowerChangeState({PowerDeviceD3});fail_jack=true;pc->PowerChangeState({PowerDeviceD0});assert(!g_Hw.Ready);fail_jack=false;pc->PowerChangeState({PowerDeviceD0});assert(g_Hw.Ready);SaB01PowerDetach(nullptr);assert(r.refs==1);
+ reset();assert(!SaB01PowerAttach(nullptr,&r));pc->PowerChangeState({PowerDeviceD3});fail_retire=true;
+ pc->PowerChangeState({PowerDeviceD0});assert(!g_Hw.Ready);fail_retire=false;
+ pc->PowerChangeState({PowerDeviceD0});assert(g_Hw.Ready);SaB01PowerDetach(nullptr);assert(r.refs==1);
  reset();assert(SaB01StartResult(-5)==-5&&!g_Hw.Ready&&!g_Hw.Ahub&&!g_Hw.Adma&&unmaps==2);
  reset();fail_retire=true;assert(SaB01StartResult(-5)==-5&&!g_Hw.Ready&&g_Hw.Ahub&&g_Hw.Adma&&!unmaps&&!held_releases&&!lifetime_ends);
  puts("PASS: B01 PortCls references, D3 gate/mute/join, D0 register restore and DMA epoch, unavailable clock/jack rejection, failed-start mapping cleanup");

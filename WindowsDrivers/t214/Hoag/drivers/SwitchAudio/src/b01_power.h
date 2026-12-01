@@ -72,6 +72,9 @@ public:
             g_Hw.Ready=NT_SUCCESS(status);
             KeReleaseSpinLock(&g_Hw.Lock,irql);
             SaTrace(L"AudioResumeStatus",(ULONG)status);
+            // PortCls's notification has no status return. Keep the last
+            // completed power state so a repeated D0 can retry the restore.
+            if (!NT_SUCCESS(status)) return;
         }
         State=value.DeviceState;
     }
