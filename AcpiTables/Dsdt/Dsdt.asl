@@ -119,7 +119,12 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
 
             Method (_STA, 0, NotSerialized)
             {
+#ifdef SWITCH_JOYCON
+                // JYC0 exclusively owns UART-B and its GSI in this profile.
+                Return (Zero)
+#else
                 Return (0x0F)
+#endif
             }
         }
 
