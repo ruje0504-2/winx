@@ -87,6 +87,8 @@ with existing WinX implementations reused. [Tsunami714a](https://github.com/Tsun
 provided OLED adaptation/resources and dated bring-up reports; their reports
 of GPU DWM, FL11_0 and Clear readback, and the later smooth desktop after the
 `step.log` repair, are contributor evidence for their own component combination.
-The `step.log` repair belongs to the separate Mesa KMD; it is not a WinX
-firmware source change. The retained windows-switch integration is tracked in
-[upstream PR #2](https://github.com/DanilKhmyrov/windows-switch/pull/2).
+The `step.log` overhead came from the contributor's local bring-up probe in
+their Mesa KMD. It is not a general upstream OLED or WinX compatibility defect
+and does not require importing that probe or its logging fix. The proposed
+[windows-switch PR #2](https://github.com/DanilKhmyrov/windows-switch/pull/2)
+was withdrawn for this reason; no replacement logging PR is being submitted.
