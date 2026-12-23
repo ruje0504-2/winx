@@ -8,7 +8,9 @@
   drivers/clk/tegra/{clk-pll.c,clk-tegra210.c} (PLLE + HW sequencer), drivers/soc/tegra/pmc.c (power gate, IO pad DPD) and
   drivers/net/wireless/broadcom/brcm80211/brcmfmac/{pcie.c,chip.c,firmware.c}.
 
-  DRAFT, UNTESTED.  ALL accesses are naturally aligned 32-bit MMIO.  This file is #included by WifiBt.c (single translation unit) after Log/Rd/Wr/Us/Ms.
+  The B01 PCIe/firmware/passive-scan path passed the physical R6 probe. Windows
+  runtime handoff remains under development. All accesses here are naturally
+  aligned 32-bit MMIO. Included by WifiBt.c after Log/Rd/Wr/Us/Ms.
 **/
 
 // ---------------------------------------------------------------------------------------------
@@ -143,6 +145,11 @@ STATIC UINT32   mPexRstRun = 1;       // level of WIFI_RST (PH1) that means "chi
 STATIC UINT32   mPexGen2   = 0;       // retrain to Gen2 after link-up (default: stay Gen1)
 STATIC UINT32   mUphyLanes = BIT0;    // PEX lanes whose IDDQ is released (lane0 = Wi-Fi). USB3 will need lanes 5/6.
 
+STATIC BOOLEAN PexIsB01 (VOID)
+{
+  return (MmioRead32 (0x70000804UL) & 0xFFF0U) == 0x2120U;
+}
+
 STATIC
 VOID
 Rm (
@@ -257,182 +264,15 @@ PexIoPadsOn (
 // ---------------------------------------------------------------------------------------------
 // PLLE (software enable) + hardware sequencer  (clk_plle_tegra210_enable / tegra210_plle_hw_sequence_start)
 // ---------------------------------------------------------------------------------------------
-STATIC
-BOOLEAN
-PlleEnable (
-  VOID
-  )
+#include "../Common/TegraUphy.h"
+
+STATIC BOOLEAN UphyEnable (VOID)
 {
-  UINT32  V;
-
-  if (Rd (CAR_BASE, PX_CAR_PLLE_AUX) & BIT24) {
-    Log (L"plle: HW sequencer already running (AUX=%08x)", Rd (CAR_BASE, PX_CAR_PLLE_AUX));
-    return TRUE;
-  }
-  if (Rd (CAR_BASE, PX_CAR_PLLE_BASE) & BIT31) {
-    Log (L"plle: already enabled (BASE=%08x MISC=%08x)", Rd (CAR_BASE, PX_CAR_PLLE_BASE), Rd (CAR_BASE, PX_CAR_PLLE_MISC));
-    return TRUE;
-  }
-  Log (L"plle: enabling from OSC_CTRL=%08x (table assumes 38.4 MHz pll_ref: M=2 N=125 CML=14)", Rd (CAR_BASE, PX_CAR_OSC_CTRL));
-  Rm (CAR_BASE, PX_CAR_PLLE_BASE, BIT30, 0);                                   // no lock override
-  V = Rd (CAR_BASE, PX_CAR_PLLE_MISC);
-  V |= BIT9 | BIT14 | BIT8;                                                    // LOCK_ENABLE | IDDQ_SW_CTRL | PLLE_PTS
-  V &= ~(BIT13 | (3U << 4) | (2U << 2));                                       // IDDQ_SW_VALUE, VREG_BG_CTRL, VREG_CTRL
-  Wr (CAR_BASE, PX_CAR_PLLE_MISC, V);
-  Us (5);
-  Rm (CAR_BASE, PX_CAR_PLLE_SS, 0, BIT10 | BIT11 | BIT12);                     // SS disabled while locking
-  Rm (CAR_BASE, PX_CAR_PLLE_BASE, 0xFF | (0xFFU << 8) | (0x1FU << 24), 2 | (125U << 8) | (14U << 24));
-  Us (1);
-  Rm (CAR_BASE, PX_CAR_PLLE_BASE, 0, BIT31);                                   // enable
-  if (!WaitBits (CAR_BASE, PX_CAR_PLLE_MISC, BIT11, BIT11, 20000)) {
-    Log (L"plle: NO LOCK (BASE=%08x MISC=%08x)", Rd (CAR_BASE, PX_CAR_PLLE_BASE), Rd (CAR_BASE, PX_CAR_PLLE_MISC));
-    return FALSE;
-  }
-  V = Rd (CAR_BASE, PX_CAR_PLLE_SS);
-  V &= ~(BIT14 | BIT15 | 0x1FF | (0xFFU << 16) | (0x3FU << 24));
-  V |= 0x21 | (1U << 16) | (0x23U << 24);
-  Wr (CAR_BASE, PX_CAR_PLLE_SS, V);
-  V &= ~(BIT12 | BIT10);
-  Wr (CAR_BASE, PX_CAR_PLLE_SS, V);
-  Us (1);
-  V &= ~BIT11;
-  Wr (CAR_BASE, PX_CAR_PLLE_SS, V);
-  Us (1);
-  Log (L"plle: locked, BASE=%08x MISC=%08x SS=%08x", Rd (CAR_BASE, PX_CAR_PLLE_BASE), Rd (CAR_BASE, PX_CAR_PLLE_MISC), Rd (CAR_BASE, PX_CAR_PLLE_SS));
-  return TRUE;
-}
-
-STATIC
-VOID
-PlleHwSequence (
-  VOID
-  )
-{
-  UINT32  V;
-
-  if (Rd (CAR_BASE, PX_CAR_PLLE_AUX) & BIT24) {
-    return;
-  }
-  if (!(Rd (CAR_BASE, PX_CAR_PLLE_MISC) & BIT11)) {
-    Log (L"plle: hw sequence skipped, PLLE not locked");
-    return;
-  }
-  Rm (CAR_BASE, PX_CAR_PLLE_MISC, BIT14, 0);                                   // IDDQ_SW_CTRL off
-  V = Rd (CAR_BASE, PX_CAR_PLLE_AUX);
-  V |= BIT3 | BIT31;                                                           // USE_LOCKDET | SS_SEQ_INCLUDE
-  V &= ~(BIT4 | BIT6);                                                         // ENABLE_SWCTL | SS_SWCTL
-  Wr (CAR_BASE, PX_CAR_PLLE_AUX, V);
-  Us (1);
-  V |= BIT24;                                                                  // SEQ_ENABLE
-  Wr (CAR_BASE, PX_CAR_PLLE_AUX, V);
-  Us (1);
-  Log (L"plle: HW sequencer started, AUX=%08x", Rd (CAR_BASE, PX_CAR_PLLE_AUX));
-}
-
-// ---------------------------------------------------------------------------------------------
-// XUSB padctl access + UPHY PLL  (tegra210_pex_uphy_enable)
-// ---------------------------------------------------------------------------------------------
-STATIC
-BOOLEAN
-PadctlUp (
-  VOID
-  )
-{
-  if ((Rd (CAR_BASE, PX_CAR_ENB_W) & PX_W_XUSB) != 0 && (Rd (CAR_BASE, PX_CAR_RST_W) & (PX_W_XUSB | PX_W_PADCTL)) == 0) {
-    return TRUE;
-  }
-  Log (L"padctl: enabling clock + releasing reset (xusb gate id143, padctl reset id142)");
-  Wr (CAR_BASE, PX_CAR_ENB_W_SET, PX_W_XUSB);
-  Wr (CAR_BASE, PX_CAR_RST_W_SET, PX_W_XUSB);
-  Us (2);
-  Wr (CAR_BASE, PX_CAR_RST_W_CLR, PX_W_XUSB);
-  Wr (CAR_BASE, PX_CAR_RST_W_CLR, PX_W_PADCTL);
-  Us (2);
-  return (Rd (CAR_BASE, PX_CAR_RST_W) & (PX_W_XUSB | PX_W_PADCTL)) == 0;
-}
-
-STATIC
-BOOLEAN
-UphyWait (
-  IN UINTN        Off,
-  IN UINT32       Mask,
-  IN UINT32       Val,
-  IN CONST CHAR16 *What
-  )
-{
-  if (!WaitBits (PX_PADCTL, Off, Mask, Val, 100000)) {
-    Log (L"uphy: TIMEOUT waiting for %s (reg %03x = %08x)", What, Off, Rd (PX_PADCTL, Off));
-    return FALSE;
-  }
-  return TRUE;
-}
-
-STATIC
-BOOLEAN
-UphyEnable (
-  VOID
-  )
-{
-  UINT32  I;
-
-  if (!PadctlUp ()) {
-    Log (L"uphy: padctl not accessible");
-    return FALSE;
-  }
-  Log (L"uphy: PLL_P0 CTL1=%08x CTL2=%08x CTL4=%08x CTL5=%08x CTL8=%08x PAD_MUX=%08x XUSBIO=%08x",
-       Rd (PX_PADCTL, PAD_UPHY_PLL_P0_1), Rd (PX_PADCTL, PAD_UPHY_PLL_P0_2), Rd (PX_PADCTL, PAD_UPHY_PLL_P0_4),
-       Rd (PX_PADCTL, PAD_UPHY_PLL_P0_5), Rd (PX_PADCTL, PAD_UPHY_PLL_P0_8), Rd (PX_PADCTL, PAD_USB3_PAD_MUX), Rd (CAR_BASE, PX_CAR_XUSBIO_PLL));
-
-  if (Rd (CAR_BASE, PX_CAR_XUSBIO_PLL) & BIT24) {
-    Log (L"uphy: XUSBIO PLL HW sequencer already running, skipping PLL calibration");
-  } else {
-    Wr (CAR_BASE, PX_CAR_RST_Y_CLR, PX_Y_UPHY);                                  // release PEX_USB_UPHY reset (id 205)
-    Us (10);
-    Rm (PX_PADCTL, PAD_UPHY_PLL_P0_2, 0xFFFFFFU << 4, 0x136U << 4);              // CAL_CTRL
-    Rm (PX_PADCTL, PAD_UPHY_PLL_P0_5, 0xFFU << 16, 0x2AU << 16);                 // DCO_CTRL
-    Rm (PX_PADCTL, PAD_UPHY_PLL_P0_1, 0, BIT4);                                  // PWR_OVRD
-    Rm (PX_PADCTL, PAD_UPHY_PLL_P0_2, 0, BIT2);                                  // CAL_OVRD
-    Rm (PX_PADCTL, PAD_UPHY_PLL_P0_8, 0, BIT15);                                 // RCAL_OVRD
-    Rm (PX_PADCTL, PAD_UPHY_PLL_P0_4, (3U << 12) | (0xFU << 4), (2U << 12) | BIT15);   // TXCLKREF_SEL=USB, TXCLKREF_EN, REFCLK_SEL=0
-    Rm (PX_PADCTL, PAD_UPHY_PLL_P0_1, (3U << 16) | (0xFFU << 20), 0x19U << 20);  // FREQ_MDIV=0, FREQ_NDIV=0x19
-    Rm (PX_PADCTL, PAD_UPHY_PLL_P0_1, BIT0, 0);                                  // IDDQ off
-    Rm (PX_PADCTL, PAD_UPHY_PLL_P0_1, 3U << 1, 0);                               // SLEEP = 0
-    Us (20);
-    Rm (PX_PADCTL, PAD_UPHY_PLL_P0_4, 0, BIT8);                                  // REFCLKBUF_EN
-    Rm (PX_PADCTL, PAD_UPHY_PLL_P0_2, 0, BIT0);                                  // CAL_EN
-    if (!UphyWait (PAD_UPHY_PLL_P0_2, BIT1, BIT1, L"CAL_DONE")) {
-      return FALSE;
-    }
-    Rm (PX_PADCTL, PAD_UPHY_PLL_P0_2, BIT0, 0);
-    if (!UphyWait (PAD_UPHY_PLL_P0_2, BIT1, 0, L"CAL_DONE clear")) {
-      return FALSE;
-    }
-    Rm (PX_PADCTL, PAD_UPHY_PLL_P0_1, 0, BIT3);                                  // ENABLE
-    if (!UphyWait (PAD_UPHY_PLL_P0_1, BIT15, BIT15, L"PLL LOCKDET")) {
-      return FALSE;
-    }
-    Rm (PX_PADCTL, PAD_UPHY_PLL_P0_8, 0, BIT12 | BIT13);                         // RCAL_EN | RCAL_CLK_EN
-    if (!UphyWait (PAD_UPHY_PLL_P0_8, BIT31, BIT31, L"RCAL_DONE")) {
-      return FALSE;
-    }
-    Rm (PX_PADCTL, PAD_UPHY_PLL_P0_8, BIT12, 0);
-    if (!UphyWait (PAD_UPHY_PLL_P0_8, BIT31, 0, L"RCAL_DONE clear")) {
-      return FALSE;
-    }
-    Rm (PX_PADCTL, PAD_UPHY_PLL_P0_8, BIT13, 0);
-    // tegra210_xusb_pll_hw_control_enable()
-    Rm (CAR_BASE, PX_CAR_XUSBIO_PLL, BIT2 | BIT0, BIT6 | BIT13);                 // clear CLK_ENABLE_SWCTL|PADPLL_RESET_SWCTL, set USE_LOCKDET|SLEEP_IDDQ
-    Rm (PX_PADCTL, PAD_UPHY_PLL_P0_1, BIT4, 0);
-    Rm (PX_PADCTL, PAD_UPHY_PLL_P0_2, BIT2, 0);
-    Rm (PX_PADCTL, PAD_UPHY_PLL_P0_8, BIT15, 0);
-    Us (20);
-    Rm (CAR_BASE, PX_CAR_XUSBIO_PLL, 0, BIT24);                                  // tegra210_xusb_pll_hw_sequence_start()
-    Log (L"uphy: PLL calibrated + locked, XUSBIO=%08x CTL1=%08x", Rd (CAR_BASE, PX_CAR_XUSBIO_PLL), Rd (PX_PADCTL, PAD_UPHY_PLL_P0_1));
-  }
-
+  UINT32 I;
+  if (!UphyPreparePll (TRUE)) return FALSE;
   // lane muxing: pcie-0 = function "pcie-x1" (0) in USB3_PAD_MUX[13:12]; release IDDQ for the lanes we use
   Rm (PX_PADCTL, PAD_USB3_PAD_MUX, 3U << 12, 0);
-  for (I = 0; I < 7; I++) {
+  for (I = 0; I < (PexIsB01 () ? 6U : 7U); I++) {
     if (mUphyLanes & (1U << I)) {
       Rm (PX_PADCTL, PAD_USB3_PAD_MUX, 0, 1U << (1 + I));
     }
@@ -572,17 +412,29 @@ PexCheckLink (
 // Backplane window over BAR0 (brcmf_pcie_buscore_*)
 // ---------------------------------------------------------------------------------------------
 STATIC
-VOID
+BOOLEAN
 BpSetWin (
   IN UINT32  Addr
   )
 {
   UINT32  Base = Addr & ~0xFFFU;
+  UINTN   Attempt;
 
   if (Base != mBpWin) {
-    PexCfgWr (1, 0, 0, BCM_BAR0_WINDOW, Base);
-    mBpWin = Base;
+    // brcmfmac retries a BAR0 window write once if configuration readback
+    // does not match. Do not cache an address that the endpoint rejected.
+    for (Attempt = 0; Attempt < 2; Attempt++) {
+      PexCfgWr (1, 0, 0, BCM_BAR0_WINDOW, Base);
+      if (PexCfgRd (1, 0, 0, BCM_BAR0_WINDOW) == Base) {
+        mBpWin = Base;
+        return TRUE;
+      }
+    }
+    mBpWin = 0xFFFFFFFFU;
+    Log (L"backplane: BAR0 window %08x did not latch", Base);
+    return FALSE;
   }
+  return TRUE;
 }
 
 STATIC
@@ -592,7 +444,10 @@ BpRd32 (
   OUT UINT32  *V
   )
 {
-  BpSetWin (Addr);
+  if (!BpSetWin (Addr)) {
+    *V = 0xFFFFFFFFU;
+    return FALSE;
+  }
   *V = Rd (mBar0, Addr & 0xFFC);
   return TRUE;
 }
@@ -604,7 +459,7 @@ BpWr32 (
   IN UINT32  V
   )
 {
-  BpSetWin (Addr);
+  if (!BpSetWin (Addr)) return FALSE;
   Wr (mBar0, Addr & 0xFFC, V);
   return TRUE;
 }

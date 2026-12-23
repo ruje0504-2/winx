@@ -95,6 +95,13 @@ READ_LOCK_STATUS   = TRUE
   INF ArmPkg/Drivers/ArmGic/ArmGicDxe.inf
   INF MdeModulePkg/Universal/WatchdogTimerDxe/WatchdogTimer.inf
 
+!ifdef SWITCH_LITE_SYSTEM
+  # Read-only NTFS-3G UEFI 1.9 for the dedicated WINARM boot volume.
+  FILE DRIVER = E607DA2C-5D59-43C3-894B-533847989930 {
+    SECTION PE32 = NintendoSwitchPkg/LiteSdTest/ntfs_aa64_ro.efi
+  }
+!endif
+
   # Display
   INF NintendoSwitchPkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf
 
@@ -123,25 +130,81 @@ READ_LOCK_STATUS   = TRUE
   INF MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
   INF MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatformDxe.inf
   INF MdeModulePkg/Universal/Acpi/BootGraphicsResourceTableDxe/BootGraphicsResourceTableDxe.inf
+!ifdef SWITCH_JOYCON
+  INF RuleOverride = ACPITABLE NintendoSwitchPkg/AcpiTables/AcpiTablesJoyCon.inf
+!else
   INF RuleOverride = ACPITABLE NintendoSwitchPkg/AcpiTables/AcpiTables.inf
+!endif
 
   # Drivers
   INF NintendoSwitchPkg/Drivers/SidebandButtonDxe/SidebandButtonDxe.inf
   INF NintendoSwitchPkg/Drivers/ClockManagementDxe/ClockManagementDxe.inf
   INF NintendoSwitchPkg/Drivers/PmicDxe/PmicDxe.inf
+!ifdef SWITCH_LITE_BLUETOOTH
+  INF NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/LiteBluetooth.inf
+!endif
+!ifdef SWITCH_LITE_AUDIO
+  INF NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/LiteAudio.inf
+!endif
+!ifdef SWITCH_B01_AUDIO
+  INF NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/B01Audio.inf
+!endif
+!ifdef SWITCH_LITE_PERFORMANCE
+  INF NintendoSwitchPkg/Drivers/ClockManagementDxe/t214/LitePerformanceDxe.inf
+!endif
+!ifdef SWITCH_LITE_RESET
+  INF NintendoSwitchPkg/Drivers/PmicDxe/t214/LiteResetDxe.inf
+!endif
   INF NintendoSwitchPkg/Drivers/SdMmcDxe/SdMmcDxe.inf
+!ifndef SWITCH_WOA
+!ifndef SWITCH_LITE_TOUCH
   INF NintendoSwitchPkg/Drivers/PinMuxDxe/PinMuxDxe.inf
+!endif
+!endif
   INF NintendoSwitchPkg/Drivers/TouchPanelDxe/TouchPanelDxe.inf
+!ifndef SWITCH_WOA
+!ifdef SWITCH_IOWA_GPU
+  INF NintendoSwitchPkg/Drivers/FanDxe/B01GpuFanPower.inf
+!endif
+!ifdef SWITCH_OLED_GPU
+  INF NintendoSwitchPkg/Drivers/FanDxe/B01GpuFanPower.inf
+!endif
+!ifndef SWITCH_IOWA_GPU
+!ifndef SWITCH_OLED_GPU
 !ifdef SWITCH_FAN_DUTY
+!ifdef SWITCH_LITE_FAN
+  INF NintendoSwitchPkg/Drivers/FanDxe/LiteFanPower.inf
+!else
   INF NintendoSwitchPkg/Drivers/FanDxe/FanDxe.inf
 !endif
+!endif
+!endif
 !ifdef SWITCH_USB
+!ifndef SWITCH_WOA
   # USB host (Tegra210 UTMIP / EHCI) is opt-in: build with -D SWITCH_USB=1. Not needed to boot Windows
   # from microSD. Uses the hekate-derived PHY bring-up in PciEmulation and EhciDxeTegra (EhciDxe plus
   # a host-mode restore after HC reset).
   INF NintendoSwitchPkg/Drivers/EhciPciEmulationDxe/PciEmulation.inf
 !endif
+!endif
   INF MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf
+!ifdef SWITCH_WOA
+  # Try the TianoCore xHCI driver first. USB1 EHCI stays dormant until UsbPowerAuditDxe requests fallback.
+  # The XUSB firmware is NOT embedded by default; UsbPowerAuditDxe reads it from the SD/ESP.
+  # With -D EMBED_XUSB_FIRMWARE=TRUE it is
+  # found through GetSectionFromAnyFv instead.
+  INF NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/UsbPowerAudit.inf
+  # Embed the XUSB firmware only with -D EMBED_XUSB_FIRMWARE=TRUE (private builds);
+  # otherwise UsbPowerAuditDxe reads \tegra21x_xusb_firmware from the ESP (FAT volume).
+!if $(EMBED_XUSB_FIRMWARE) == TRUE
+  FILE FREEFORM = 5A0F6A3E-2D4C-4C1B-9E51-7B3F168A0C42 {
+    SECTION RAW = NintendoSwitchPkg/Firmware/tegra21x_xusb_firmware
+  }
+!endif
+  INF NintendoSwitchPkg/Drivers/EhciPciEmulationDxe/PciEmulation.inf
+  INF NintendoSwitchPkg/Drivers/XhciDxeTegra/XhciDxeTegra.inf
+  INF NintendoSwitchPkg/Drivers/EhciDxeTegra/EhciDxeTegra.inf
+!else
 !ifdef SWITCH_USB
 !ifdef SWITCH_USB_STDEHCI
   # A/B test: the stock EDK2 EhciDxe on top of PciEmulation's PHY/VBUS bring-up. Its HC reset drops the
@@ -153,25 +216,124 @@ READ_LOCK_STATUS   = TRUE
 !else
   INF MdeModulePkg/Bus/Pci/EhciDxe/EhciDxe.inf
 !endif
+!endif
   INF MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBusDxe.inf
   INF MdeModulePkg/Bus/Usb/UsbMassStorageDxe/UsbMassStorageDxe.inf
   INF MdeModulePkg/Bus/Usb/UsbKbDxe/UsbKbDxe.inf
-!ifdef SWITCH_EXT
   INF MdeModulePkg/Bus/Usb/UsbMouseDxe/UsbMouseDxe.inf
-  INF MdeModulePkg/Universal/Disk/RamDiskDxe/RamDiskDxe.inf
   INF NintendoSwitchPkg/Drivers/MouseCursorDxe/MouseCursorDxe.inf
+!ifdef SWITCH_EXT
+  INF MdeModulePkg/Universal/Disk/RamDiskDxe/RamDiskDxe.inf
 !endif
 !ifdef SWITCH_FSDRV
-  INF EfiFsPkg/EfiFsPkg/Ntfs.inf
-  INF EfiFsPkg/EfiFsPkg/ExFat.inf
-  INF EfiFsPkg/EfiFsPkg/Ext2.inf
-  INF EfiFsPkg/EfiFsPkg/Xfs.inf
-  INF EfiFsPkg/EfiFsPkg/Btrfs.inf
-  INF EfiFsPkg/EfiFsPkg/F2fs.inf
-  INF EfiFsPkg/EfiFsPkg/EroFs.inf
+  # Read-only non-FAT file systems: pbatard/EfiFs v1.13 (GRUB 2.16, GPLv3+), prebuilt aarch64 release binaries,
+  # unmodified (sha256 in efi_drivers/efifs-1.13-aa64/SHA256SUMS). No EfiFsPkg checkout needed any more.
+  FILE DRIVER = 8AFFDF57-A669-5082-8BDC-F845CA8F0ADB {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/btrfs_aa64.efi
+    SECTION UI = "EfiFs_btrfs"
+  }
+  FILE DRIVER = B93F1D1C-3D05-5475-B5F3-E95839CB5AC4 {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/cbfs_aa64.efi
+    SECTION UI = "EfiFs_cbfs"
+  }
+  FILE DRIVER = DF1A791E-DDBA-5223-938F-8AA05D3A1900 {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/cpio_aa64.efi
+    SECTION UI = "EfiFs_cpio"
+  }
+  FILE DRIVER = 5008269D-B9E1-5807-9E99-42B33D3A46C7 {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/erofs_aa64.efi
+    SECTION UI = "EfiFs_erofs"
+  }
+  FILE DRIVER = 7AFEC11E-7B47-5716-9AC0-ACF82A0ECAF2 {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/exfat_aa64.efi
+    SECTION UI = "EfiFs_exfat"
+  }
+  FILE DRIVER = 3148BC16-BB8A-55E3-81FE-27B92B6A933A {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/ext2_aa64.efi
+    SECTION UI = "EfiFs_ext2"
+  }
+  FILE DRIVER = FF64D8B3-69F3-5962-9DF6-F362F6ED4524 {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/f2fs_aa64.efi
+    SECTION UI = "EfiFs_f2fs"
+  }
+  FILE DRIVER = AF0945FC-2344-5B20-ACC4-5AC404CB51FA {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/hfs_aa64.efi
+    SECTION UI = "EfiFs_hfs"
+  }
+  FILE DRIVER = 4D0D260B-E868-55F2-BC0D-07429153BF6D {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/hfsplus_aa64.efi
+    SECTION UI = "EfiFs_hfsplus"
+  }
+  FILE DRIVER = 068F93F7-B8F5-58D5-83E0-AA823ABABF3E {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/iso9660_aa64.efi
+    SECTION UI = "EfiFs_iso9660"
+  }
+  FILE DRIVER = 6CC228B9-F54F-57DE-B5E6-AECC49DCEA3B {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/jfs_aa64.efi
+    SECTION UI = "EfiFs_jfs"
+  }
+  FILE DRIVER = CF18053A-86BB-5301-BEE9-22947F64C7E0 {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/newc_aa64.efi
+    SECTION UI = "EfiFs_newc"
+  }
+  FILE DRIVER = 22EECAA1-2F87-5462-A663-A6A5B89189C6 {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/nilfs2_aa64.efi
+    SECTION UI = "EfiFs_nilfs2"
+  }
+  FILE DRIVER = FFB83082-7602-580C-9A45-08E662854933 {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/ntfs_aa64.efi
+    SECTION UI = "EfiFs_ntfs"
+  }
+  FILE DRIVER = 1C5586FB-E63E-5C08-8F09-F0B11404544E {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/odc_aa64.efi
+    SECTION UI = "EfiFs_odc"
+  }
+  FILE DRIVER = 9BD59EF7-9030-57E7-86E1-BD331110F70D {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/reiserfs_aa64.efi
+    SECTION UI = "EfiFs_reiserfs"
+  }
+  FILE DRIVER = D5778C36-95EA-5490-A1A5-E1796CB3A2D3 {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/romfs_aa64.efi
+    SECTION UI = "EfiFs_romfs"
+  }
+  FILE DRIVER = 336DCA32-580D-5F87-8A91-9D482147E347 {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/sfs_aa64.efi
+    SECTION UI = "EfiFs_sfs"
+  }
+  FILE DRIVER = DB14DEE4-1C06-59FD-8CAC-6FC61267229D {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/squash4_aa64.efi
+    SECTION UI = "EfiFs_squash4"
+  }
+  FILE DRIVER = ABB2F649-A6A8-5402-B48D-D9F37D99193F {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/tar_aa64.efi
+    SECTION UI = "EfiFs_tar"
+  }
+  FILE DRIVER = C68B9D53-5901-5A26-BF73-A6A47B3A7217 {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/udf_aa64.efi
+    SECTION UI = "EfiFs_udf"
+  }
+  FILE DRIVER = 2FE578CC-9946-5F8A-B562-923E9A08426B {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/ufs1_aa64.efi
+    SECTION UI = "EfiFs_ufs1"
+  }
+  FILE DRIVER = 87D3D222-E079-5D95-9FB0-6CCE5E65B8B8 {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/ufs2_aa64.efi
+    SECTION UI = "EfiFs_ufs2"
+  }
+  FILE DRIVER = FDFE28A6-CBB5-5125-8B84-6429E067C575 {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/xfs_aa64.efi
+    SECTION UI = "EfiFs_xfs"
+  }
+  FILE DRIVER = CEF8E0CF-72E6-5D7F-8C53-7691BC46F0DB {
+    SECTION PE32 = NintendoSwitchPkg/efi_drivers/efifs-1.13-aa64/zfs_aa64.efi
+    SECTION UI = "EfiFs_zfs"
+  }
 !endif
 !ifdef SWITCH_WINSPY
   INF NintendoSwitchPkg/Drivers/WinbootSpyDxe/WinbootSpyDxe.inf
+!endif
+!ifdef SWITCH_ACPI_SD_AUTO
+  INF NintendoSwitchPkg/Drivers/SdAutoDxe/SdAutoDxe.inf
 !endif
 !ifdef SWITCH_NET
   INF MdeModulePkg/Bus/Usb/UsbNetwork/NetworkCommon/NetworkCommon.inf
@@ -208,10 +370,12 @@ READ_LOCK_STATUS   = TRUE
   # Shell
   INF ShellPkg/Application/Shell/Shell.inf
 
-  # Linux (pretends to be UEFI shell)
-  # FILE APPLICATION = 7C04A583-9E3E-4f1c-AD65-E05268D0B4D1 {
-  #   SECTION PE32 = NintendoSwitchPkg/Tools/grubaa64.efi
-  # }
+!ifdef SWITCH_GRUB_MENU
+  # Optional generic OS selector: Windows ARM64 and Linux kernels with Switch DTBs.
+  FILE APPLICATION = 55A3E7B2-1B1F-4C49-9D41-35752EE638A1 {
+    SECTION PE32 = NintendoSwitchPkg/Tools/grubaa64.efi
+  }
+!endif
 
 [FV.FVMAIN_COMPACT]
 FvAlignment        = 8

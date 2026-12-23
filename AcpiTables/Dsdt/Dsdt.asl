@@ -16,6 +16,15 @@
 **/
 
 #include "Platform.h"
+#if defined(SWITCH_WIFI_RUNTIME) || defined(SWITCH_WIFI_ERISTA)
+#include "../../WindowsDrivers/t214/Hoag/drivers/SwitchWifi/platform/tegra_resources.h"
+#endif
+#if defined(SWITCH_ERISTA_GPU) || defined(SWITCH_OLED_GPU) || defined(SWITCH_IOWA_GPU)
+#include "../../Platforms/Switch/SwitchBoardRegisters.h"
+#endif
+#if defined(SWITCH_ERISTA_GPU) || defined(SWITCH_LITE_GPU) || defined(SWITCH_OLED_GPU) || defined(SWITCH_IOWA_GPU)
+#include "../../WindowsDrivers/t214/Hoag/drivers/TegraGpu/platform/t214_resources.h"
+#endif
 
 DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_OEM_REVISION) 
 {
@@ -45,6 +54,17 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
             Name(_HID, "ACPI0007")
             Name(_UID, 3)
         }
+
+#ifdef SWITCH_LITE_PROCESSOR_IDLE
+        // PoFx platform extension node for the Lite (T210B01) Tegra214Power driver
+        // (ruje0504-2/winx codex/sc7-neon-fixes). Not defined by default.
+        Device (PEP0)
+        {
+            Name (_HID, "SWOA0E01")
+            Name (_UID, Zero)
+            Name (_STA, 0x0F)
+        }
+#endif
 
         // Helper functions
         Method (GCRS, 3, NotSerialized)
@@ -110,7 +130,12 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
 
             Method (_STA, 0, NotSerialized)
             {
+#ifdef SWITCH_JOYCON
+                // JYC0 exclusively owns UART-B and its GSI in this profile.
+                Return (Zero)
+#else
                 Return (0x0F)
+#endif
             }
         }
 
@@ -124,12 +149,84 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
         // and clock/power state at ExitBootServices are unverified.
         Device (SDM1)
         {
+#ifdef SWITCH_ACPI_SD_AUTO
+            // One ROM for Windows 10 and Windows 11. SdAutoDxe looks for \Windows\System32\drivers\nvtsdhc.sys on the
+            // SD card just before the boot option starts and patches SDMD (AML: 08 'SDMD' 0A 10):
+            //   0x02 nvtsdhc found -> NVDA0101 / NVD0D40 (nvtsdhc), 0x01 Windows without it -> NVDA0212 / PNP0D40 (sdbus),
+            //   0x10 nothing found -> _OSI ("Windows 2021"): Windows 11 (build 22000+) yes, Windows 10 no.
+            Name (SDMD, 0x10)
+            Method (SDNV, 0, NotSerialized)
+            {
+                If ((SDMD == 0x02))
+                {
+                    Return (One)
+                }
+
+                If ((SDMD == 0x01))
+                {
+                    Return (Zero)
+                }
+
+                If (_OSI ("Windows 2021"))
+                {
+                    Return (One)
+                }
+
+                Return (Zero)
+            }
+
+            Method (_HID, 0, NotSerialized)
+            {
+                If (SDNV ())
+                {
+                    Return ("NVDA0101")
+                }
+
+                Return ("NVDA0212")
+            }
+
+            Method (_CID, 0, NotSerialized)
+            {
+                If (SDNV ())
+                {
+                    Return ("NVD0D40")
+                }
+
+                Return ("PNP0D40")
+            }
+
+            Method (_CCA, 0, NotSerialized)
+            {
+                If (SDNV ())
+                {
+                    Return (Zero)
+                }
+
+                Return (One)
+            }
+
+            Name (_RMV, One)
+#elif defined(SWITCH_ACPI_SD_NVTSDHC)
+            // Windows 11 (22621+): the inbox sdbus cannot boot from this SD host, so bind the
+            // Windows-for-Switch nvtsdhc miniport (ACPI\NVDA0101) instead. The compatible ID is NVD0D40 so
+            // that sdbus does not claim it. Same description as SDLOADAA64-NOCID.EFI's SSDT (\_SB.SDH0):
+            // do NOT also use that loader, it would describe the same host twice. nvtsdhc is test-signed.
+            Name (_HID, "NVDA0101")
+            Name (_CID, "NVD0D40")
+            Name (_CCA, Zero)
+#ifdef SWITCH_LITE_BOOT_SD
+            Name (_RMV, Zero)
+#else
+            Name (_RMV, One)
+#endif
+#else
             Method (_HID, 0, NotSerialized)
             {
                 Return ("NVDA0212")
             }
 
             Name (_CID, "PNP0D40" /* SDA Standard Compliant SD Host Controller */)
+#endif
             Name (_UID, Zero)
             Method (_CRS, 0, NotSerialized)
             {
@@ -140,6 +237,16 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
             {
                 Return (0x0F)
             }
+#ifdef SWITCH_LITE_BOOT_SD
+            // SDPORT evaluates the slot child, not just the controller _RMV.
+            // Home's boot card stays installed for the entire Windows session.
+            // Slot 0 / memory function 0. Physical removal is shutdown-only.
+            Device (CARD)
+            {
+                Name (_ADR, Zero)
+                Name (_RMV, Zero)
+            }
+#endif
         }
 
         // eMMC (internal storage, SDMMC4). Base/length/IRQ cross-
@@ -197,13 +304,51 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
         // Enabled with -D SWITCH_ACPI_XHCI=1. UNTESTED ON HARDWARE.
         Device (XHC0)
         {
+#if defined(SWITCH_ACPI_SWOA_ENABLE) || (defined(SWITCH_LITE_XUSB) || defined(SWITCH_B01_USB))
+            // Layout verified on hardware by hayato41200/Windows-for-Switch (R378):
+            // PNP0D10 binds the inbox USBXHCI, _CCA = 0 declares the controller
+            // non-cache-coherent (the xHCI DMA buffers are not snooped), and the FPCI
+            // (0x70098000) / IPFS (0x70099000) windows plus SPI 39/40/49 are listed
+            // together with the host registers. The previous winx entry listed only
+            // 0x70090000 and SPI 39 and had no _CCA.
+            Name (_HID, "PNP0D10")
+            Name (_CID, "PNP0D10")
+            Name (_UID, Zero)
+            Name (_CCA, Zero)
+
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x70090000, 0x00008000)
+#if defined(SWITCH_LITE_XUSB) || defined(SWITCH_B01_USB)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 71 }
+#else
+                Memory32Fixed (ReadWrite, 0x70098000, 0x00001000)
+                Memory32Fixed (ReadWrite, 0x70099000, 0x00001000)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Shared)
+                {
+                    0x00000047, // GIC SPI 39
+                    0x00000048, // GIC SPI 40
+                    0x00000051  // GIC SPI 49
+                }
+#endif
+            })
+
+#else
+            // Preserve usually's original xHCI description outside the WOA/Lite profiles.
             Name (_HID, "NVDA0210")
-            Name (_CID, "PNP0D10" /* XHCI USB controller */)
+            Name (_CID, "PNP0D10")
             Name (_UID, Zero)
             Method (_CRS, 0, NotSerialized)
             {
                 Return (GCRS (0x70090000, 0x8000, 0x47))
             }
+#endif
+#if !defined(SWITCH_ACPI_USB_SELECT) && (defined(SWITCH_ACPI_SWOA_ENABLE) || (defined(SWITCH_LITE_XUSB) || defined(SWITCH_B01_USB)))
+            // R389 (hayato41200/Windows-for-Switch): hidden unless UsbPowerAuditDxe brought XUSB up.
+            // It patches this byte (AML 08 'XSTA' 0A 10) to 0x0F and fixes the DSDT checksum.
+            // usbxhci touching an XUSB that was never started froze Windows at the logo.
+            Name (XSTA, 0x10)
+#endif
 
             Method (_STA, 0, NotSerialized)
             {
@@ -214,11 +359,39 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
                 }
 
                 Return (Zero)
+#elif defined(SWITCH_ACPI_SWOA_ENABLE) || (defined(SWITCH_LITE_XUSB) || defined(SWITCH_B01_USB))
+#ifdef SWITCH_B01_USB
+                If (\_SB.GPU0._STA () != 0x0F) { Return (Zero) }
+#endif
+                Return (XSTA)
 #else
                 Return (0x0F)
 #endif
             }
         }
+#if defined(SWITCH_LITE_XUSB) || defined(SWITCH_B01_USB)
+        // The inbox host driver owns the xHCI aperture and SPI 39. XFW0
+        // services the Falcon mailbox on SPI 40 and the B01 lane-5 LFPS field.
+        Device (XFW0)
+        {
+#ifdef SWITCH_B01_USB
+            Name (_HID, "SWOA0D03")
+#else
+            Name (_HID, "SWOA0D02")
+#endif
+            Name (_UID, Zero)
+            Name (_CRS, ResourceTemplate () {
+                Memory32Fixed (ReadWrite, 0x70098000, 0x1000)
+                Memory32Fixed (ReadWrite, 0x7009F5A0, 4)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 72 }
+            })
+#ifdef SWITCH_B01_USB
+            Method (_STA, 0) { Return (\_SB.XHC0._STA ()) }
+#else
+            Method (_STA, 0) { Return (\_SB.XHC0.XSTA) }
+#endif
+        }
+#endif
 #endif
 #ifdef SWITCH_ACPI_EHCI_ENABLE
         // Tegra210 USB1 (ChipIdea dual-role EHCI, usb@7d000000, SPI 20 = INTID 52, level high).
@@ -337,5 +510,6 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
             }
         }
 #endif
+#include "../../OperatingSystems/Windows/Acpi/SwitchExtensions.asl"
     } // Scope(_SB)
 }

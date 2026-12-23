@@ -39,8 +39,9 @@
 [Protocols]
   gEfiAbsolutePointerProtocolGuid
   gEfiDevicePathProtocolGuid
+  gEfiSimplePointerProtocolGuid
   gPmicProtocolGuid
-  gTegraPinMuxProtocolGuid
+  gWinXMouseCursorProtocolGuid
 
 [Depex]
-  gPmicProtocolGuid AND gTegraPinMuxProtocolGuid
+  gPmicProtocolGuid

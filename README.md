@@ -1,215 +1,100 @@
+<img width="1536" height="1024" alt="winx" src="docs/images/winx-banner.png" />
 
-# WinX
+# WinX for T210/T214
 
-<img width="1536" height="1024" alt="winx" src="https://github.com/user-attachments/assets/6c031e07-31b2-4030-8395-54d8e745d450" />
+WinX provides UEFI firmware, ACPI tables and Hekate microSD boot profiles for Windows 11 ARM64. The original T210/Icosa and Switch Lite T214/Hoag have separate board-driver trees. [Icosa drivers](WindowsDrivers/t210/Icosa/README.md) · [Hoag drivers](WindowsDrivers/t214/Hoag/README.md) · [Board profiles](docs/switch-model-source-layout-ja.md)
 
-UEFI firmware for NVIDIA Tegra210 (T210) platforms.
+## Four-board source integration
 
-WinX is derived from [NintendoSwitchPkg](https://github.com/steck0714/NintendoSwitchPkg) and uses the 202402-EDK2 build.
+The four-board firmware and Windows driver preparation is now included in this
+branch, including the 23 implementation commits through `e8e7323`. Shared
+SwitchFan + SPB code supplies the preferred power path; the existing SwBatt
+route remains a separately selected alternative. Icosa uses MAX77621 and
+MAX77620 GPIO6; Iowa, Hoag and Aula retain their actual board identities and
+source-qualified B01 branches.
 
-## Status
+| Model | Integrated preparation | Hardware status of this WinX update |
+| --- | --- | --- |
+| Initial Switch / Icosa | Retail board detection, SMBIOS, T210 GPU power backend, opt-in panel/dock resources and detachable-rail input | Corresponding firmware and driver combination awaits Icosa validation |
+| Revised Switch / Iowa | B01 GPU rail, battery/charging, USB-C/BM92, XUSB/UPHY, audio, opt-in panel/dock and detachable-rail input | Awaits Iowa validation |
+| Switch Lite / Hoag | Shared driver fixes with separate Lite SIO/display configuration and retained existing entry points | Existing GPU stack was accepted using the prior installed WinX/peripheral combination; this new firmware package was not installed in that trial |
+| OLED / Aula | B01 GPU rail, battery/charging, USB-C/BM92, audio, dock resources and detachable-rail input; companion Mesa supplies the OLED DCS brightness implementation | Awaits Aula validation; Tsunami714a's separate OLED results remain attributed contributor evidence |
 
-Capable of booting from an SD card through Hekate using a BL31/BL33 firmware setup.
+The published source is preparation, not a newly selected firmware baseline.
+Earlier target-build and model results apply to their recorded revisions; the
+latest teardown fixes and remaining IRQ/wake work are described in the
+[integration record](docs/four-board-source-20261130.md), along with candidate
+INF versions and the distinction from installed Lite drivers. No new build or
+test was run for this publication at the requester's direction.
 
-A Linux kernel with EFI stub support should boot when supplied with a compatible device tree for a T210-based device.
+<a id="hardware-status"></a>
 
-ACPI-based booting also supports Windows and Linux. Available device support depends on the firmware configuration and the drivers provided.
+## Switch Lite hardware status
 
-## Working Features
+On the tested HDH-001, the **Windows 11 Lite** Hekate entry booted Windows 11 Home and trimmed Pro to the 23H2 desktop (build 22631.2861). The standard Lite profile uses Microsoft Basic Display. The owner verified the accelerated desktop, video and game results below with the cited companion Mesa builds. [Lite setup](docs/hdh001-home/README.md#firmware-build) · [Tested GPU components](https://github.com/ruje0504-2/mesa-switch-woa/blob/1cf6db16e13c34de39658641b68cdf71cabc292d/tegra-x1-wddm/docs/NVDEC_1080_D3D11VA_20261117.json) · [Verification guide](docs/verification-status.md)
 
-The following features are reported as working in the supplied project notes:
+The November 30 (Pacific time; December 1 UTC) GPU acceptance retained the existing
+WinX firmware and board drivers. Its exact installed-file receipt confirms
+**SwitchAudio 1.0.0.11** (`oem4.inf`) and **Wi-Fi 0.5.8.0** (`oem5.inf`) at Code 0.
+The remaining versioned rows below retain their dated earlier observations;
+they are not a fresh inventory of every peripheral. The four-board WinX
+expansion is published source preparation and was not installed in this GPU trial.
+[Accepted GPU and peripheral hashes](https://github.com/ruje0504-2/mesa-switch-woa/blob/d6672c8042911cfac4ce0465896e3093f73f5ab4/tegra-x1-wddm/docs/four-board-lite-20261130/permanent-permission.json).
 
-- USB keyboard input.
-- SD card access.
-- USB flash drive access.
-- Display output.
-- UEFI Shell memory access through `mm`.
-- UEFI Shell device listing through `devices`.
-- Filesystem mapping through `map`.
-- Filesystem access through mappings such as `fs0:`.
-- FAT32 filesystem access.
-- Windows Boot Manager (`bootmgfw.efi`) starts and loads a 412 MiB `boot.wim` from the SD card (see Windows Boot Status).
-- Windows 11 ARM64 boots from an NTFS partition on the SD card (FAT32 holds `bl33.bin` and the boot files; see Windows Boot Status, 2026-10-28).
-- Read-only NTFS / exFAT / ext2-4 / XFS / Btrfs / F2FS / EROFS access in UEFI via EfiFs-based drivers (`README.fsdrv`); NTFS confirmed on hardware.
+| Feature | Result on the tested Lite |
+| --- | --- |
+| microSD / SDR104 / DDR200 | **0.5.1.2 / `oem90.inf` / Code 0** verified after restart, including the active SYS hash and an 8 MiB write/flush/readback check. The new trace found isolated passing taps 30 and 77 in 128 samples with no timeout; the one-tap maximum window was rejected and SDR104 recovered. DDR200 remains inactive; actual crash-dump capture remains unverified. FAT32 and the 80 GiB `WINARM` layout are retained. [Storage evidence](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/blob/hdh001-winarm-bounded-write/drivers/Tegra210Sdhc/README.md#0512-installation-and-runtime-result) |
+| Internal panel | Fixed 90° landscape was verified on the panel with GPU prerotation and row scan. Windows retained a 1280×720 desktop across restart on the native 720×1280 panel. DC column scan and all four orientation transitions await validation. [Display evidence](https://github.com/ruje0504-2/mesa-switch-woa/blob/1cf6db16e13c34de39658641b68cdf71cabc292d/tegra-x1-wddm/docs/ROW_SCAN_BASELINE_20261116.md) |
+| Touch | Lite touch 1.0.1.2 was installed alongside GPIO 1.0.0.4 and I²C 1.0.0.5. Earlier FTM4 tests confirmed taps in Windows Setup. |
+| Analog sticks and gamepad | SwitchSio **0.2.5.0** was installed in the November 12–13 inventory. Windows previously detected the built-in HID gamepad/mouse and controller input. Both sticks are exposed through generic HID; in-game use awaits testing. |
+| Desktop controls | November 12–13 inventory: **SwitchSio 0.2.5.0**. Left-stick pointer, ZR/ZL clicks, Capture desktop mode and **+** On-Screen Keyboard are the existing mapping. Right-stick scrolling, R3 middle click and D-pad arrows were added in 0.2.3; they have not been revalidated on 0.2.5.0. [Button mapping](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/blob/hdh001-winarm-bounded-write/drivers/SwitchSensor/README.md) |
+| Accelerated desktop and Win32 Vulkan | The selected GPU source `b8bda034c02e` (production code from `287fed4d6edc`) passed Lite boot 131085 at Code 0, verified ARM64/x64/ARM64EC hardware pixels and the private x86 entry, visible LibreQuake and normal exit. Permanent GPU permission was restored. This did not replace WinX firmware. The earlier native `vkcube` run remains a separate historical result. [Current qualification](https://github.com/ruje0504-2/mesa-switch-woa/blob/d6672c8042911cfac4ce0465896e3093f73f5ab4/tegra-x1-wddm/docs/four-board-lite-20261130/qualification.json) |
+| H.264 video | D3D11VA/NVDEC passed paced six-frame window tests at 720p and 1080p on their respective GPU builds. All six frames in each run matched the decode reference. The 1080p window closed to the desktop. Sustained playback and load-related restarts remain open. [720p run](https://github.com/ruje0504-2/mesa-switch-woa/blob/1cf6db16e13c34de39658641b68cdf71cabc292d/tegra-x1-wddm/docs/NVDEC_720_COMPOSITOR_OPEN_20261117.json) · [1080p run](https://github.com/ruje0504-2/mesa-switch-woa/blob/1cf6db16e13c34de39658641b68cdf71cabc292d/tegra-x1-wddm/docs/NVDEC_1080_D3D11VA_20261117.json) |
+| Direct3D games | PAL4 now starts and reaches a scene after the GM20B paging fix; Warcraft III reaches a map through NVK, with approximately 12 FPS visible in the owner's photo. Performance still needs optimization, and PAL4 game audio remains unresolved. [Game results and photo](docs/gpu-vulkan/GAMES_20261127.md) |
+| x64 application emulation / FEX ARM64EC | FEX is a possible x64 emulation path if Prism is unavailable. WinX baseline integration and game validation remain open. An x64 game needs a compatible loader and graphics DLL architecture. [FEX Windows guide](https://wiki.fex-emu.com/index.php/Development:ARM64EC#Windows) · [ARM64EC compatibility](https://learn.microsoft.com/en-us/windows/arm/arm64ec#interoperability) |
+| Wi-Fi and Bluetooth | **Wi-Fi 0.5.8.0**, `oem5.inf`, Code 0 and full SYS hash were rechecked in the November 30 GPU acceptance. The user has reported occasional Wi-Fi loss; this inventory is not a sustained reconnect qualification. **Bluetooth 1.0.0.19** belongs to the earlier November inventory and was owner-confirmed working then. [Current Wi-Fi receipt](https://github.com/ruje0504-2/mesa-switch-woa/blob/d6672c8042911cfac4ce0465896e3093f73f5ab4/tegra-x1-wddm/docs/four-board-lite-20261130/permanent-permission.json) · [Driver history](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/blob/hdh001-winarm-bounded-write/drivers/SwitchWifi/README.md) |
+| Audio and backlight | **SwitchAudio 1.0.0.11**, `oem4.inf`, Code 0 and full SYS hash were rechecked in the November 30 GPU acceptance. Earlier tests confirmed speaker output and internal-panel brightness; this GPU run did not repeat those functional tests. [Current audio receipt](https://github.com/ruje0504-2/mesa-switch-woa/blob/d6672c8042911cfac4ce0465896e3093f73f5ab4/tegra-x1-wddm/docs/four-board-lite-20261130/permanent-permission.json) |
+| RTC | **SwitchRtc 1.0.0.3** was installed in the November inventory. Earlier RTC/time restoration passed; that inventory is not a new long-duration retention test. |
+| Fan and clocks | Fan 1.0.0.33 power tests covered ACTMON interrupts and the trained 204, 1331.2, 1600 and 2500 MHz memory rates. The later 1080p GPU baseline recorded Handheld mode, CPU DFLL active, fan mode 1 and zero EMC error. [Power tests](https://github.com/ruje0504-2/Windows-for-Switch-Drivers/blob/hdh001-winarm-bounded-write/docs/hdh001/dvfs-tray.md) · [1080p readback](https://github.com/ruje0504-2/mesa-switch-woa/blob/1cf6db16e13c34de39658641b68cdf71cabc292d/tegra-x1-wddm/docs/NVDEC_1080_D3D11VA_20261117.json) |
+| Power button / S0 screen-off and wake | SwitchPowerButton 1.0.0.7 provides polling and core-voltage control. The earlier short-button wake result used 1.0.0.4. SC7 remains disabled. S4 remains unsupported. |
+| Shutdown and restart | Earlier documented Lite battery package: **SwitchBattery 1.0.0.14**, including the request-ownership fix introduced in 1.0.0.8. The owner previously confirmed normal shutdown and native restart. BL31 r8 returns Windows Restart to the captured Windows entry; a cold boot after shutdown opens Hekate. [Power status](docs/hdh001-home/power-performance.md) |
+| Charge termination and monitoring | The earlier documented SwitchBattery 1.0.0.14 retains charge termination, the safety timer and the 85% charge target. Pacecar shows battery net current and power. Both tray tools start at logon. A full charge and recharge cycle still awaits verification. [Power evidence](docs/hdh001-home/power-performance.md) |
 
-## Windows Boot Status (2026-10-28, one Erista console)
+The November 12–13 board inventory recorded Wi-Fi 0.5.7.0, touch 1.0.1.2 and SwitchSio 0.2.5.0. The default driver sources for touch and SwitchSio were 1.0.1.0 and 0.2.3.0 respectively. USB-C peripherals and headphones still await hardware testing. [Board porting status](docs/hdh001-home/PORTING.md)
 
-Reported by the author from real-hardware tests. Items not listed here are untested.
+WinX builds use the board-specific sources in `WindowsDrivers/t210/Icosa/` and `WindowsDrivers/t214/Hoag/`. To reproduce the companion Lite driver revision used with the November tests, see the [driver source and checkout instructions](WindowsDrivers/README.md#companion-lite-driver-revision). The GPU components have a separate [Mesa build and recovery record](https://github.com/ruje0504-2/mesa-switch-woa/blob/1cf6db16e13c34de39658641b68cdf71cabc292d/tegra-x1-wddm/docs/NVDEC_1080_D3D11VA_20261117.json). Driver licenses and provenance are recorded in [NOTICE.winx.md](NOTICE.winx.md).
 
-| Stage | Result |
-|---|---|
-| hekate -> BL31 -> bl33 -> UEFI Shell, SD (FAT32) read | works |
-| NTFS partition on the SD card readable from UEFI (EfiFs NTFS driver) | works |
-| Windows 11 ARM64 started from the NTFS partition (FAT32 partition: `bl33.bin` etc.) | **boots** |
-| Booting while the console is charging | **BSOD** (unresolved) |
-| xHCI (XUSB) reaches Windows | partly: Windows sees it, then **BSOD** |
-| Custom EHCI / xHCI path | works in UEFI only; no working USB in Windows yet |
-| Touch panel (`TCH0` / `touch-fts4`) in Windows | **no response** (no BSOD either) |
-| Windows keyboard / Wi-Fi / Bluetooth / sound / GPU acceleration | not working yet |
+## Storage profiles
 
-Next steps: get the BSOD bugcheck code (kernel debugger below, or the memory dump), compare the `XHC0` / `EHC0` / `TCH0` / `I2C*`
-entries in `AcpiTables/Dsdt/Dsdt.asl` with what the Windows drivers expect, then rerun the A/B EHCI test in `TEST_PLAN.md`.
-Note: recent Windows 11 builds need ARMv8.1 atomics (Cortex-A57 is ARMv8.0); the author's working image is not a 24H2-era one.
+Both **WINARM only** and **WINARM + FAT32** are supported build profiles.
+The current card exposes FAT32 using `--expose-fat32`. The latest owner
+comparison found no clear responsiveness difference between the two views;
+earlier reports of stalls do not establish a confirmed cause or a completed
+performance fix. Hekate uses the physical FAT32 partition in either profile.
 
-## Windows Boot Status - older notes (2026-10-19, WinPE from a RAM disk; kept for history)
+Build BL33 and the Windows SD driver from the same generated header whenever
+you change the view. [Storage build instructions](docs/hdh001-home/README.md#firmware-build)
 
-| Stage | Result |
-|---|---|
-| hekate -> BL31 -> bl33 -> UEFI Shell, SD (FAT32) read | works |
-| `bootmgfw.efi` (ARM64 Windows Boot Manager) started from the Shell or `\EFI\BOOT\BOOTAA64.EFI` | works (`bootmgr.efi` is not accepted; use the `bootmgfw.efi` name) |
-| Loading `\sources\boot.wim` (about 412 MiB) into a RAM disk | works with the SD fix in this tree (no more `0xc0000185`) |
-| Windows logo | shown, then the screen **stayed there (hang)** with the 24H2-era WinPE (later: Windows 11 itself boots, see above) |
-| WinPE desktop / command prompt | not reached at that time |
+## Building and installing
 
-What was found on the way (details for anyone retracing this):
+Start with the [Stage 6 guide](docs/hdh001-home/README.md) to prepare the boot files and drivers. Use your own Windows ARM64 image and a compatible Switchroot BL31. Windows driver packages and their hardware results are in the [companion driver repository](https://github.com/ruje0504-2/Windows-for-Switch-Drivers).
 
-* **WinPE files must be the unpacked ISO contents at the root of the FAT32 volume** (`\EFI\Microsoft\Boot\BCD`,
-  `\EFI\Microsoft\Boot\bootmgfw.efi`, `\sources\boot.wim`, `\boot\boot.sdi`).
-  The Windows key in the boot manager asks for a firmware reboot (back to hekate); the keyboard may not respond there.
-* **`0xc0000185` ("a required device isn't connected or can't be accessed") came from the SD driver.** A single
-  transient SDMMC transfer error left the host controller wedged, so every later read returned `EFI_DEVICE_ERROR`;
-  the boot manager hits that while reading `boot.wim`. Reproduced with a read test: the first 4 KiB-chunk pass failed
-  at about 37 MiB and all later passes failed from offset 0. The driver now resets the CMD/DAT lines after an error,
-  stops the card, waits for it to become ready and retries (up to 5 times; the clock is lowered to 25 MHz after the second
-  failure) and uses a persistent 512 KiB DMA bounce buffer allocated at start-up instead of allocating pages per request.
-  With this, the whole 432 MB `boot.wim` reads back with identical hashes for 4 KiB / 64 KiB / 1 MiB / 8 MiB chunks.
-* **SD log:** the driver keeps a log in the volatile variable `SdDiag`
-  (GUID `5D69E400-E850-4A90-8B9B-E97A8C22237D`; Shell: `dmpstore SdDiag -guid 5D69E400-E850-4A90-8B9B-E97A8C22237D`
-  or `dmpstore -all`; a plain `dmpstore SdDiag` only searches the global GUID and finds nothing). It lists the bring-up steps and every transfer error with the SDHCI
-  status (`sts=`, error bits 31:16).
-* The microSD is **read-only** from UEFI (writes are not implemented), so a script cannot write logs to the card.
-* A read pass over a 432 MB file takes about 67 s (about 6.4 MB/s) in the safe build; the boot manager needs about the
-  same time to load `boot.wim`, so a black-looking screen for 1-2 minutes is normal.
+For an experimental multi-OS menu that can chainload Windows and boot other AArch64 Linux kernels with a matching Switch DTB, see the [ARM64 Linux/GRUB guide](docs/multiboot/arm64-linux-ja.md). `SWITCH_GRUB_MENU` optionally embeds the GRUB EFI binary; Linux kernel, DTB and initramfs remain distro/SKU-specific and have not been hardware-validated here.
 
-### SD builds
+See also the [EfiFs filesystem and OS capability matrix](docs/multiboot/efifs-os-capability-ja.md) and [iPadOS/XNU integration limits](docs/multiboot/ipados-xnu-ja.md). EfiFs provides filesystem access, not an OS kernel loader; WinX has no verified XNU loader or APFS boot path.
 
-* **Safe** (default, `-D SWITCH_SD_FAST` not set): error recovery and retry, persistent bounce buffer, no per-command
-  delay. `release/2/bl33.bin` is a safe build supplied by the author and **tested on hardware** (it is not a
-  rebuild of this exact tree; builds are not bit-reproducible).
-* **Fast** (`-D SWITCH_SD_FAST=1`): additionally 128 KiB requests, Auto CMD12 and the SDHCI High Speed bit.
-  **Untested.** If you try it, run a whole-file read test (hash compare) before booting Windows.
-* `release/1/bl33.bin` is the older basic release (no SD fix); `release/2/bl33.bin` is the newer one. Same file names, separate folders (`patches/1`, `patches/2` likewise).
+Preboot controls, screenshots, and WinX-only splash/wallpaper files are tracked in [UEFI input and screenshot support](docs/preboot-input-ja.md), [UEFI audio/network/Bluetooth status](docs/preboot-media-ja.md), and [WinX UEFI visual customization](docs/winx-visuals-ja.md).
 
-### Why the old WinPE test stopped at the logo (not verified; historical)
+The landscape UEFI selector, separate entries for multiple installs of one OS, and the read-only custom EFI manifest are described in [WinX multi-boot](docs/winx-multiboot-ja.md). The model-by-model UEFI/Windows driver gaps, GM20B gaming readiness and microSD speed/safety status are in the [driver gap audit](docs/driver-gap-audit-ja.md).
 
-* The WinPE used for the tests (TPE-ARM-64) is a Windows 11 24H2 era image (boot manager 10.0.26089, WIM 10.0.26100).
-  The Switch's Cortex-A57 is ARMv8.0 and has no LSE atomics, which recent Windows 11 kernels need. A hang or crash right
-  after the logo is what that would look like. Try Windows 10 ARM64 or a 23H2-or-older Windows 11 WinPE.
-* The ACPI tables describe only CPU, GIC, timer, UART and the SD controllers. Windows has no storage, USB, GPU or
-  input driver for this hardware yet. A WinPE booted from a RAM disk does not need the SD card after loading, but it
-  cannot be used without input devices.
-* Next steps: enable the kernel debugger (see below) and watch the serial port, then test an older WinPE.
-
-## Device Support
-
-- **CPU services:** GIC and ARM Generic Timer.
-- **Clocks:** Clock, reset, PLL, and related services.
-- **Power management:** PMC, PMIC, regulators, and related components.
-- **GPIO and pin multiplexing.**
-- **MicroSD:** SDSC and SDHC support. SDXC has been probed and its partition table detected (a 125 GB card is used for the Windows tests). Read-only from UEFI unless the `sd-write` change is built in (untested). Transfer errors are recovered and retried (see Windows Boot Status).
-- **eMMC:** I don't have any plans to provide support at the moment.
-- **Display and framebuffer:** Display output is working in the documented setup. The framebuffer path requires a compatible Coreboot implementation.
-- **Sideband buttons:** Not yet registered as UEFI input devices.
-- **UART:** 115200 baud, 8N1, through the right-side rail connector.
-- **ACPI:** Platform device descriptions, including SD/MMC controllers.
-- **RTC and time:** Real RTC via the MAX77620 with `-D SWITCH_RTC=1` (see `README.winx.md`); without it `date` / `time` use the build time and are lost after power-off.
-- **SMBIOS:** Platform information and clock-measurement support.
-- **Fan control:** Fan-control driver integration.
-- **USB 2.0:** Available, but may stop working after a voltage or connection-state change, such as disconnecting a keyboard while charging.
-
-## UEFI Shell Limitations
-
-- **FAT32:** Supported. exFAT has not been tested.
-- **RAM disk:** Not usable because the required driver is absent.
-- **PCI:** Not usable because the PCI bus driver is absent.
-- **Networking:** Not usable because the underlying networking drivers are absent.
-- **USB network adapters:** No adapter driver is included.
-- **ACPI View:** The `acpiview` command requires `UefiShellAcpiViewCommandLib` to be included in the shell build.
-
-To enable `acpiview`, add the following entry to the shell configuration:
-
-```text
-NULL|ShellPkg/Library/UefiShellAcpiViewCommandLib/UefiShellAcpiViewCommandLib.inf
-```
-
-## Hekate Configuration
-
-Add the following entry to `bootloader/hekate_ipl.ini` on the SD card:
-
-```ini
-[Windows ARM64]
-l4t=1
-boot_prefixes=switchroot/winx/
-id=WINXHKT
-```
-
-Place the firmware files in the following directory:
-
-```text
-switchroot/
-└── winx/
-    ├── bl31.bin
-    └── bl33.bin
-```
-
-The supplied project notes report using the `bl31.bin` image from LineageOS 22.2, specifically the `nx_tab` build.
-
-Other LineageOS builds and Ubuntu images were mentioned as possible alternatives, but were not confirmed in the supplied notes.
-
-## Windows Kernel Debugger Enablement
-
-```powershell
-bcdedit /store E:\EFI\Microsoft\Boot\BCD /set {default} debug on
-bcdedit /store E:\EFI\Microsoft\Boot\BCD /dbgsettings serial debugport:1 baudrate:115200
-```
-
-Replace the BCD store path and serial port settings as necessary.
-
-Connect the serial interface through the right-side rail connector to a compatible host and configure WinDbg for serial kernel debugging at 115200 baud.
-
-## Planned / In-Progress
-
-- Fix the BSOD when booting while charging, and the xHCI BSOD in Windows.
-- Make touch work in Windows (currently no response).
-- Windows keyboard (USB / EHCI via ACPI, see `TEST_PLAN.md`), Wi-Fi, Bluetooth, sound.
-- Test the fast SD build (`SWITCH_SD_FAST=1`).
-- EHCI / USB 3.0 host support.
-- eMMC support?
-- Sideband buttons as UEFI input devices.
-- Mouse support.
-- Network stack and USB network adapter drivers.
-- Additional UEFI Shell commands and utilities, including `acpiview`, `dp`, `tftp`, `ifconfig`, and `ping`.
-
-## Building
-
-See [Lumia950XLPkg](https://github.com/WOA-Project/Lumia950XLPkg). The build environment and workflow are almost identical!
-
-WinX is based on [NintendoSwitchPkg](https://github.com/steck0714/NintendoSwitchPkg), with additional T210-specific firmware integration and modifications.
-
-Refer to Lumia950XLPkg for the general build workflow, and consult the WinX and NintendoSwitchPkg source trees for platform-specific configuration, dependencies, and build targets.
+Source is grouped by Switch hardware code name (`Platforms/Switch/t210/Icosa/` and `Platforms/Switch/t214/{Iowa,Hoag,Aula}/`) and by OS (`OperatingSystems/{Windows,Linux,iPadOS,Other}`). The [board/source map](docs/switch-model-source-layout-ja.md) explains which profiles have tested hardware paths and which are identification/layout scaffolding only. Hoag-specific ACPI resources are split from common Windows devices; this source organization does not imply that Iowa/Aula peripherals or every OS driver are hardware-validated.
 
 ## Credits
 
-- [hayato41200](https://github.com/hayato41200) — Windows 10 on ARM for the Nintendo Switch: the XUSB/xHCI bring-up, USB-C PD and charging, CPU clock, fan, backlight and touch power code (`Drivers/UsbPowerAuditDxe`), the `SWOA*` ACPI devices, the XhciDxe write-combine patch, and the Windows kernel drivers and SwitchCenter app (`WindowsDrivers/`). Ported into winx as the `SWITCH_WOA` build.
-  - [hayato41200/Windows-for-Switch](https://github.com/hayato41200/Windows-for-Switch) — UEFI / DSDT / bring-up notes (GPL-2.0).
-  - [hayato41200/Windows-for-Switch-Drivers](https://github.com/hayato41200/Windows-for-Switch-Drivers) — Windows drivers and SwitchCenter (GPL-2.0).
-- [NintendoSwitchPkg](https://github.com/steck0714/NintendoSwitchPkg) — Base firmware package.
-- [Lumia950XLPkg](https://github.com/WOA-Project/Lumia950XLPkg) — Build environment reference.
-- [EDK II](https://github.com/tianocore/edk2) — UEFI development framework.
-- [Hekate](https://github.com/CTCaer/hekate) — Bootloader and configuration integration.
-- [Switchroot](https://switchroot.org/) — Source of compatible BL31 firmware through Switchroot/LineageOS packages. BL31 is supplied separately and is not included in this repository.
+Also referenced for this revision: [hayato41200/Windows-for-Switch-Drivers](https://github.com/hayato41200/Windows-for-Switch-Drivers), [steck0714/Windows-for-Switch-Drivers](https://github.com/steck0714/Windows-for-Switch-Drivers), [ruje0504-2/Winx](https://github.com/ruje0504-2/Winx), [ruje0504-2/mesa-switch-woa](https://github.com/ruje0504-2/mesa-switch-woa), [DanilKhmyrov/windows-switch](https://github.com/DanilKhmyrov/windows-switch) , [Tsunami714a](https://github.com/Tsunami714a) for the OLED adaptation/resources and contributed reports, and [brunostjohn/ios-on-switch-lmao](https://github.com/brunostjohn/ios-on-switch-lmao).
 
-## Windows-for-Switch stack (`SWITCH_WOA`)
+WinX builds on [NintendoSwitchPkg](https://github.com/steck0714/NintendoSwitchPkg) and [EDK II](https://github.com/tianocore/edk2), with the [Lumia950XLPkg](https://github.com/WOA-Project/Lumia950XLPkg) build workflow. Boot and board support draw on [Hekate](https://github.com/CTCaer/hekate), [Switchroot](https://switchroot.org/), [Switch-Linux device trees](https://github.com/shinyquagsire23/Switch-Linux), hayato41200’s [Windows-for-Switch firmware](https://github.com/hayato41200/Windows-for-Switch) and T210 driver snapshot, and the T214 Hoag driver snapshot from [ruje0504-2/Windows-for-Switch-Drivers](https://github.com/ruje0504-2/Windows-for-Switch-Drivers) at local source revision `ebdddd8`. The separately licensed GM20B diagnostic experiment retains its own notices.
 
-`Tools/build-woa.sh` builds winx with the hardware bring-up from
-[hayato41200/Windows-for-Switch](https://github.com/hayato41200/Windows-for-Switch) instead of the EHCI stack:
-`UsbPowerAuditDxe` (XUSB firmware load, xHCI, USB-C PD / charging, CPU clock, fan, backlight, touch power),
-the stock `XhciDxe` (with `patches/edk2/0001-*.patch`), and the `SWOA0101..0801` ACPI devices. The matching Windows
-drivers and the SwitchCenter app from
-[hayato41200/Windows-for-Switch-Drivers](https://github.com/hayato41200/Windows-for-Switch-Drivers) are in `WindowsDrivers/`.
-Upstream READMEs and bring-up notes are kept in `docs/hayato41200/`. See `docs/SWOA-PORT-ja.md` for what was changed and what is untested.
-You must supply `Firmware/tegra21x_xusb_firmware` (see `Firmware/README.md`). Experimental; not verified on hardware in the hekate boot chain.
+Read-only filesystem EFI drivers come from [EfiFs v1.13](https://github.com/pbatard/efifs) (GPL-3.0-or-later; source pinned by the `efifs` submodule; see [filesystem driver notices](README.fsdrv)). The optional multi-OS EFI loader is built with [GNU GRUB](https://www.gnu.org/software/grub/); its GRUB modules and config are separate from EfiFs filesystem protocols.
 
-## Disclaimer
-
-WinX is experimental firmware. The working features listed above reflect the supplied project notes. Other functionality may be incomplete, limited, or untested. Operating-system compatibility and hardware behavior may vary by configuration.
+iPadOS boot research references [ios-on-switch-lmao](https://github.com/brunostjohn/ios-on-switch-lmao) (GPL-2.0-only), [Apple XNU](https://github.com/apple-oss-distributions/xnu), Hekate and Switchroot. The WinX iPadOS notes use them as references and do not vendor that project's source or binaries. See the [iPadOS integration and per-model status](docs/multiboot/ipados-xnu-ja.md). For the original T210/Erista port, see the [upstream WinX notes](README.winx.md). [License](LICENSE)
